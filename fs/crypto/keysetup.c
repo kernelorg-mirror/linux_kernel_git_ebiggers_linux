@@ -311,7 +311,8 @@ static void fscrypt_derive_siphash_key(const struct fscrypt_master_key *mk,
 }
 
 int fscrypt_derive_dirhash_key(struct fscrypt_inode_info *ci,
-			       const struct fscrypt_master_key *mk)
+			       const struct fscrypt_master_key *mk,
+			       const u8 nonce[FSCRYPT_FILE_NONCE_SIZE])
 {
 	siphash_key_t *key;
 
@@ -323,7 +324,7 @@ int fscrypt_derive_dirhash_key(struct fscrypt_inode_info *ci,
 		return -ENOMEM;
 
 	fscrypt_derive_siphash_key(mk, HKDF_CONTEXT_DIRHASH_KEY,
-				   ci->ci_nonce, FSCRYPT_FILE_NONCE_SIZE, key);
+				   nonce, FSCRYPT_FILE_NONCE_SIZE, key);
 	/* pairs with smp_load_acquire() in fscrypt_fname_siphash() */
 	smp_store_release(&ci->ci_dirhash_key, key);
 	return 0;
@@ -375,6 +376,7 @@ static int fscrypt_setup_iv_ino_lblk_32_key(struct fscrypt_inode_info *ci,
 
 static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
 				     struct fscrypt_master_key *mk,
+				     const u8 nonce[FSCRYPT_FILE_NONCE_SIZE],
 				     bool need_dirhash_key)
 {
 	int err;
@@ -414,7 +416,7 @@ static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
 
 		fscrypt_hkdf_expand(&mk->mk_secret.hkdf,
 				    HKDF_CONTEXT_PER_FILE_ENC_KEY,
-				    ci->ci_nonce, FSCRYPT_FILE_NONCE_SIZE,
+				    nonce, FSCRYPT_FILE_NONCE_SIZE,
 				    derived_key,
 				    fscrypt_inode_mode(ci)->keysize);
 		err = fscrypt_set_per_file_enc_key(ci, derived_key);
@@ -425,7 +427,7 @@ static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
 
 	/* Derive a secret dirhash key for directories that need it. */
 	if (need_dirhash_key)
-		return fscrypt_derive_dirhash_key(ci, mk);
+		return fscrypt_derive_dirhash_key(ci, mk, nonce);
 
 	return 0;
 }
@@ -483,6 +485,7 @@ static bool fscrypt_valid_master_key_size(const struct fscrypt_master_key *mk,
  */
 static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 				     const union fscrypt_policy *policy,
+				     const u8 nonce[FSCRYPT_FILE_NONCE_SIZE],
 				     bool need_dirhash_key,
 				     struct fscrypt_master_key **mk_ret)
 {
@@ -530,7 +533,8 @@ static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 		 */
 		memcpy(ci->ci_v1_descriptor, policy->v1.master_key_descriptor,
 		       FSCRYPT_KEY_DESCRIPTOR_SIZE);
-		return fscrypt_setup_v1_file_key_via_subscribed_keyrings(ci);
+		return fscrypt_setup_v1_file_key_via_subscribed_keyrings(ci,
+									 nonce);
 	}
 	down_read(&mk->mk_sem);
 
@@ -556,10 +560,12 @@ static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 			goto out_release_key;
 		}
 		err = fscrypt_setup_v1_file_key(ci, mk->mk_secret.bytes,
-						policy->v1.master_key_descriptor);
+						policy->v1.master_key_descriptor,
+						nonce);
 		break;
 	case FSCRYPT_POLICY_V2:
-		err = fscrypt_setup_v2_file_key(ci, mk, need_dirhash_key);
+		err = fscrypt_setup_v2_file_key(ci, mk, nonce,
+						need_dirhash_key);
 		break;
 	default:
 		WARN_ON_ONCE(1);
@@ -607,15 +613,24 @@ static void put_crypt_info(struct fscrypt_inode_info *ci)
 		spin_unlock(&mk->mk_decrypted_inodes_lock);
 		fscrypt_put_master_key_activeref(ci->ci_inode->i_sb, mk);
 	}
-	memzero_explicit(ci, sizeof(*ci));
-	kmem_cache_free(fscrypt_inode_info_cachep, ci);
+	if (ci->ci_has_nonce) {
+		struct fscrypt_inode_info_with_nonce *ci_wn =
+			container_of(ci, struct fscrypt_inode_info_with_nonce,
+				     ci);
+
+		memzero_explicit(ci_wn, sizeof(*ci_wn));
+		kmem_cache_free(fscrypt_inode_info_with_nonce_cachep, ci_wn);
+	} else {
+		memzero_explicit(ci, sizeof(*ci));
+		kmem_cache_free(fscrypt_inode_info_cachep, ci);
+	}
 }
 
 static int
 fscrypt_setup_encryption_info(struct inode *inode,
 			      const union fscrypt_policy *policy,
 			      const u8 nonce[FSCRYPT_FILE_NONCE_SIZE],
-			      bool need_dirhash_key)
+			      bool need_dirhash_key, bool need_nonce)
 {
 	struct fscrypt_inode_info *crypt_info;
 	struct fscrypt_mode *mode;
@@ -626,9 +641,23 @@ fscrypt_setup_encryption_info(struct inode *inode,
 	if (res)
 		return res;
 
-	crypt_info = kmem_cache_zalloc(fscrypt_inode_info_cachep, GFP_KERNEL);
-	if (!crypt_info)
-		return -ENOMEM;
+	if (need_nonce ||
+	    (fscrypt_policy_flags(policy) & FSCRYPT_POLICY_FLAG_DIRECT_KEY)) {
+		struct fscrypt_inode_info_with_nonce *ci_wn;
+
+		ci_wn = kmem_cache_zalloc(fscrypt_inode_info_with_nonce_cachep,
+					  GFP_KERNEL);
+		if (!ci_wn)
+			return -ENOMEM;
+		crypt_info = &ci_wn->ci;
+		crypt_info->ci_has_nonce = true;
+		memcpy(ci_wn->nonce, nonce, FSCRYPT_FILE_NONCE_SIZE);
+	} else {
+		crypt_info = kmem_cache_zalloc(fscrypt_inode_info_cachep,
+					       GFP_KERNEL);
+		if (!crypt_info)
+			return -ENOMEM;
+	}
 
 	crypt_info->ci_inode = inode;
 	crypt_info->ci_policy_v2 = (policy->version == FSCRYPT_POLICY_V2);
@@ -638,7 +667,6 @@ fscrypt_setup_encryption_info(struct inode *inode,
 	crypt_info->ci_contents_mode = fscrypt_policy_contents_mode(policy);
 	crypt_info->ci_filenames_mode = fscrypt_policy_fnames_mode(policy);
 	crypt_info->ci_flags = fscrypt_policy_flags(policy);
-	memcpy(crypt_info->ci_nonce, nonce, FSCRYPT_FILE_NONCE_SIZE);
 
 	mode = select_encryption_mode(policy, inode);
 	if (IS_ERR(mode)) {
@@ -650,8 +678,8 @@ fscrypt_setup_encryption_info(struct inode *inode,
 
 	crypt_info->ci_data_unit_bits = fscrypt_policy_du_bits(policy, inode);
 
-	res = setup_file_encryption_key(crypt_info, policy, need_dirhash_key,
-					&mk);
+	res = setup_file_encryption_key(crypt_info, policy, nonce,
+					need_dirhash_key, &mk);
 	if (res)
 		goto out;
 
@@ -752,7 +780,7 @@ int fscrypt_get_encryption_info(struct inode *inode, bool allow_unsupported)
 	res = fscrypt_setup_encryption_info(inode, &policy,
 					    fscrypt_context_nonce(&ctx),
 					    IS_CASEFOLDED(inode) &&
-					    S_ISDIR(inode->i_mode));
+					    S_ISDIR(inode->i_mode), false);
 
 	if (res == -ENOPKG && allow_unsupported) /* Algorithm unavailable? */
 		res = 0;
@@ -826,7 +854,7 @@ int fscrypt_prepare_new_inode(struct inode *dir, struct inode *inode,
 
 	get_random_bytes(nonce, FSCRYPT_FILE_NONCE_SIZE);
 	return fscrypt_setup_encryption_info(inode, &policy, nonce,
-					     need_dirhash_key);
+					     need_dirhash_key, true);
 }
 EXPORT_SYMBOL_GPL(fscrypt_prepare_new_inode);
 

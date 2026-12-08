@@ -203,16 +203,30 @@ int fscrypt_prepare_setflags(struct inode *inode,
 	 * if the directory uses a v2 encryption policy.
 	 */
 	if (IS_ENCRYPTED(inode) && (flags & ~oldflags & FS_CASEFOLD_FL)) {
+		union fscrypt_context ctx;
+		const u8 *nonce;
+
 		err = fscrypt_require_key(inode);
 		if (err)
 			return err;
 		ci = fscrypt_get_inode_info_raw(inode);
 		if (!ci->ci_policy_v2)
 			return -EINVAL;
+		if (ci->ci_has_nonce) {
+			nonce = fscrypt_inode_nonce(ci);
+		} else {
+			err = inode->i_sb->s_cop->get_context(inode, &ctx,
+							      sizeof(ctx));
+			if (err < 0)
+				return err;
+			if (!fscrypt_context_is_valid(&ctx, err))
+				return -EINVAL;
+			nonce = fscrypt_context_nonce(&ctx);
+		}
 		mk = ci->ci_master_key;
 		down_read(&mk->mk_sem);
 		if (mk->mk_present)
-			err = fscrypt_derive_dirhash_key(ci, mk);
+			err = fscrypt_derive_dirhash_key(ci, mk, nonce);
 		else
 			err = -ENOKEY;
 		up_read(&mk->mk_sem);

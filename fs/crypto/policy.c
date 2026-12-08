@@ -763,11 +763,11 @@ int fscrypt_context_for_new_inode(void *ctx, struct inode *inode)
 			FSCRYPT_SET_CONTEXT_MAX_SIZE);
 
 	/* fscrypt_prepare_new_inode() should have set up the key already. */
-	if (WARN_ON_ONCE(!ci))
+	if (WARN_ON_ONCE(!ci || !ci->ci_has_nonce))
 		return -ENOKEY;
 
 	fscrypt_inode_policy(ci, &policy);
-	return fscrypt_new_context(ctx, &policy, ci->ci_nonce);
+	return fscrypt_new_context(ctx, &policy, fscrypt_inode_nonce(ci));
 }
 EXPORT_SYMBOL_GPL(fscrypt_context_for_new_inode);
 

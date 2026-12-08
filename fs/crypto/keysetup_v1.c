@@ -241,7 +241,8 @@ static int setup_v1_file_key_direct(struct fscrypt_inode_info *ci,
  * are used.
  */
 static int setup_v1_file_key_derived(struct fscrypt_inode_info *ci,
-				     const u8 *raw_master_key)
+				     const u8 *raw_master_key,
+				     const u8 nonce[FSCRYPT_FILE_NONCE_SIZE])
 {
 	const unsigned int derived_keysize = fscrypt_inode_mode(ci)->keysize;
 	u8 derived_key[FSCRYPT_MAX_RAW_KEY_SIZE];
@@ -253,7 +254,7 @@ static int setup_v1_file_key_derived(struct fscrypt_inode_info *ci,
 		return -EINVAL;
 
 	static_assert(FSCRYPT_FILE_NONCE_SIZE == AES_KEYSIZE_128);
-	aes_prepareenckey(&aes, ci->ci_nonce, FSCRYPT_FILE_NONCE_SIZE);
+	aes_prepareenckey(&aes, nonce, FSCRYPT_FILE_NONCE_SIZE);
 	aes_ecb_encrypt(derived_key, raw_master_key, derived_keysize, &aes);
 
 	err = fscrypt_set_per_file_enc_key(ci, derived_key);
@@ -265,16 +266,18 @@ static int setup_v1_file_key_derived(struct fscrypt_inode_info *ci,
 
 int fscrypt_setup_v1_file_key(struct fscrypt_inode_info *ci,
 			      const u8 *raw_master_key,
-			      const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE])
+			      const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE],
+			      const u8 nonce[FSCRYPT_FILE_NONCE_SIZE])
 {
 	if (ci->ci_flags & FSCRYPT_POLICY_FLAG_DIRECT_KEY)
 		return setup_v1_file_key_direct(ci, raw_master_key, descriptor);
 	else
-		return setup_v1_file_key_derived(ci, raw_master_key);
+		return setup_v1_file_key_derived(ci, raw_master_key, nonce);
 }
 
 int
-fscrypt_setup_v1_file_key_via_subscribed_keyrings(struct fscrypt_inode_info *ci)
+fscrypt_setup_v1_file_key_via_subscribed_keyrings(struct fscrypt_inode_info *ci,
+						  const u8 nonce[FSCRYPT_FILE_NONCE_SIZE])
 {
 	const struct super_block *sb = ci->ci_inode->i_sb;
 	const unsigned int keysize = fscrypt_inode_mode(ci)->keysize;
@@ -293,7 +296,8 @@ fscrypt_setup_v1_file_key_via_subscribed_keyrings(struct fscrypt_inode_info *ci)
 	if (IS_ERR(key))
 		return PTR_ERR(key);
 
-	err = fscrypt_setup_v1_file_key(ci, payload->raw, ci->ci_v1_descriptor);
+	err = fscrypt_setup_v1_file_key(ci, payload->raw, ci->ci_v1_descriptor,
+					nonce);
 	up_read(&key->sem);
 	key_put(key);
 	return err;

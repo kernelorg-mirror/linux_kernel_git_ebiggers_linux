@@ -307,6 +307,13 @@ struct fscrypt_inode_info {
 	u8 ci_explicit_du_size : 1;
 
 	/*
+	 * True if this struct is embedded in a struct
+	 * fscrypt_inode_info_with_nonce (used for DIRECT_KEY policies and
+	 * newly-created inodes).
+	 */
+	u8 ci_has_nonce : 1;
+
+	/*
 	 * log2 of the data unit size (granularity of contents encryption) of
 	 * this file.  This is either the explicit log2_data_unit_size from the
 	 * v2 policy or inode->i_blkbits.
@@ -326,13 +333,30 @@ struct fscrypt_inode_info {
 	/* Encryption modes from the policy */
 	u8 ci_contents_mode;
 	u8 ci_filenames_mode;
-
-	/* This inode's nonce, copied from the fscrypt_context */
-	u8 ci_nonce[FSCRYPT_FILE_NONCE_SIZE];
 };
+
+/*
+ * Extended fscrypt_inode_info that also stores the inode's nonce.  Only used
+ * when the nonce is needed after key setup: DIRECT_KEY policies (which include
+ * the nonce in IVs) and newly-created inodes (which need it in
+ * fscrypt_context_for_new_inode()).
+ */
+struct fscrypt_inode_info_with_nonce {
+	struct fscrypt_inode_info ci;
+	u8 nonce[FSCRYPT_FILE_NONCE_SIZE];
+};
+
+static inline const u8 *
+fscrypt_inode_nonce(const struct fscrypt_inode_info *ci)
+{
+	WARN_ON_ONCE(!ci->ci_has_nonce);
+	return container_of(ci, const struct fscrypt_inode_info_with_nonce,
+			    ci)->nonce;
+}
 
 /* crypto.c */
 extern struct kmem_cache *fscrypt_inode_info_cachep;
+extern struct kmem_cache *fscrypt_inode_info_with_nonce_cachep;
 int fscrypt_initialize(struct super_block *sb);
 
 void __printf(3, 4) __cold
@@ -702,7 +726,8 @@ int fscrypt_set_per_file_enc_key(struct fscrypt_inode_info *ci,
 				 const u8 *raw_key);
 
 int fscrypt_derive_dirhash_key(struct fscrypt_inode_info *ci,
-			       const struct fscrypt_master_key *mk);
+			       const struct fscrypt_master_key *mk,
+			       const u8 nonce[FSCRYPT_FILE_NONCE_SIZE]);
 
 void fscrypt_hash_inode_number(struct fscrypt_inode_info *ci,
 			       const struct fscrypt_master_key *mk);
@@ -741,10 +766,12 @@ void fscrypt_put_direct_key(struct fscrypt_direct_key *dk);
 
 int fscrypt_setup_v1_file_key(struct fscrypt_inode_info *ci,
 			      const u8 *raw_master_key,
-			      const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE]);
+			      const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE],
+			      const u8 nonce[FSCRYPT_FILE_NONCE_SIZE]);
 
 int fscrypt_setup_v1_file_key_via_subscribed_keyrings(
-				struct fscrypt_inode_info *ci);
+				struct fscrypt_inode_info *ci,
+				const u8 nonce[FSCRYPT_FILE_NONCE_SIZE]);
 
 /* policy.c */
 

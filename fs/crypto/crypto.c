@@ -27,6 +27,7 @@ static mempool_t *fscrypt_bounce_page_pool = NULL;
 static DEFINE_MUTEX(fscrypt_init_mutex);
 
 struct kmem_cache *fscrypt_inode_info_cachep;
+struct kmem_cache *fscrypt_inode_info_with_nonce_cachep;
 
 static struct page *fscrypt_alloc_bounce_page(gfp_t gfp_flags)
 {
@@ -78,7 +79,8 @@ void fscrypt_generate_iv(union fscrypt_iv *iv, u64 index,
 		WARN_ON_ONCE(index > U32_MAX);
 		index = (u32)(ci->ci_hashed_ino + index);
 	} else if (flags & FSCRYPT_POLICY_FLAG_DIRECT_KEY) {
-		memcpy(iv->nonce, ci->ci_nonce, FSCRYPT_FILE_NONCE_SIZE);
+		memcpy(iv->nonce, fscrypt_inode_nonce(ci),
+		       FSCRYPT_FILE_NONCE_SIZE);
 	}
 	iv->index = cpu_to_le64(index);
 }
@@ -333,6 +335,9 @@ static int __init fscrypt_init(void)
 	fscrypt_inode_info_cachep = KMEM_CACHE(fscrypt_inode_info,
 					       SLAB_RECLAIM_ACCOUNT |
 					       SLAB_PANIC);
+	fscrypt_inode_info_with_nonce_cachep =
+		KMEM_CACHE(fscrypt_inode_info_with_nonce,
+			   SLAB_RECLAIM_ACCOUNT | SLAB_PANIC);
 	fscrypt_init_keyring();
 	return 0;
 }
