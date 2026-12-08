@@ -253,9 +253,6 @@ struct fscrypt_inode_info {
 	/* True if ci_enc_key should be freed when this struct is freed */
 	u8 ci_owns_key : 1;
 
-	/* True if ci_dirhash_key is initialized */
-	u8 ci_dirhash_key_initialized : 1;
-
 	/*
 	 * log2 of the data unit size (granularity of contents encryption) of
 	 * this file.  This is computable from ci_policy and ci_inode but is
@@ -289,18 +286,22 @@ struct fscrypt_inode_info {
 	 */
 	struct list_head ci_master_key_link;
 
-	/*
-	 * If non-NULL, then encryption is done using the master key directly
-	 * and ci_enc_key will equal ci_direct_key->dk_key.
-	 */
-	struct fscrypt_direct_key *ci_direct_key;
+	union {
+		/*
+		 * For v1 DIRECT_KEY policies: if non-NULL, encryption is done
+		 * using the master key directly and ci_enc_key will equal
+		 * ci_direct_key->dk_key.
+		 */
+		struct fscrypt_direct_key *ci_direct_key;
 
-	/*
-	 * This inode's hash key for filenames.  This is a 128-bit SipHash-2-4
-	 * key.  This is only set for directories that use a keyed dirhash over
-	 * the plaintext filenames -- currently just casefolded directories.
-	 */
-	siphash_key_t ci_dirhash_key;
+		/*
+		 * For v2 policies: if non-NULL, this inode's 128-bit
+		 * SipHash-2-4 hash key for plaintext filenames.  Only allocated
+		 * for directories that use a keyed dirhash over plaintext
+		 * filenames (currently casefolded directories).
+		 */
+		siphash_key_t *ci_dirhash_key;
+	};
 
 	/* The encryption policy used by this inode */
 	union fscrypt_policy ci_policy;
@@ -680,8 +681,8 @@ void fscrypt_destroy_prepared_key(struct super_block *sb,
 int fscrypt_set_per_file_enc_key(struct fscrypt_inode_info *ci,
 				 const u8 *raw_key);
 
-void fscrypt_derive_dirhash_key(struct fscrypt_inode_info *ci,
-				const struct fscrypt_master_key *mk);
+int fscrypt_derive_dirhash_key(struct fscrypt_inode_info *ci,
+			       const struct fscrypt_master_key *mk);
 
 void fscrypt_hash_inode_number(struct fscrypt_inode_info *ci,
 			       const struct fscrypt_master_key *mk);

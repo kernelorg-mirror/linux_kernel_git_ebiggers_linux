@@ -474,10 +474,13 @@ EXPORT_SYMBOL_GPL(fscrypt_match_name);
 u64 fscrypt_fname_siphash(const struct inode *dir, const struct qstr *name)
 {
 	const struct fscrypt_inode_info *ci = fscrypt_get_inode_info_raw(dir);
+	/* pairs with smp_store_release() in fscrypt_derive_dirhash_key() */
+	const siphash_key_t *key = smp_load_acquire(&ci->ci_dirhash_key);
 
-	WARN_ON_ONCE(!ci->ci_dirhash_key_initialized);
+	if (WARN_ON_ONCE(!key))
+		return 0;
 
-	return siphash(name->name, name->len, &ci->ci_dirhash_key);
+	return siphash(name->name, name->len, key);
 }
 EXPORT_SYMBOL_GPL(fscrypt_fname_siphash);
 

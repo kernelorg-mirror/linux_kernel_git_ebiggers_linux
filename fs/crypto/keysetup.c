@@ -311,13 +311,23 @@ static void fscrypt_derive_siphash_key(const struct fscrypt_master_key *mk,
 	le64_to_cpus(&key->key[1]);
 }
 
-void fscrypt_derive_dirhash_key(struct fscrypt_inode_info *ci,
-				const struct fscrypt_master_key *mk)
+int fscrypt_derive_dirhash_key(struct fscrypt_inode_info *ci,
+			       const struct fscrypt_master_key *mk)
 {
+	siphash_key_t *key;
+
+	if (ci->ci_dirhash_key)
+		return 0;
+
+	key = kmalloc_obj(*key);
+	if (!key)
+		return -ENOMEM;
+
 	fscrypt_derive_siphash_key(mk, HKDF_CONTEXT_DIRHASH_KEY,
-				   ci->ci_nonce, FSCRYPT_FILE_NONCE_SIZE,
-				   &ci->ci_dirhash_key);
-	ci->ci_dirhash_key_initialized = true;
+				   ci->ci_nonce, FSCRYPT_FILE_NONCE_SIZE, key);
+	/* pairs with smp_load_acquire() in fscrypt_fname_siphash() */
+	smp_store_release(&ci->ci_dirhash_key, key);
+	return 0;
 }
 
 void fscrypt_hash_inode_number(struct fscrypt_inode_info *ci,
@@ -418,7 +428,7 @@ static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
 
 	/* Derive a secret dirhash key for directories that need it. */
 	if (need_dirhash_key)
-		fscrypt_derive_dirhash_key(ci, mk);
+		return fscrypt_derive_dirhash_key(ci, mk);
 
 	return 0;
 }
@@ -570,12 +580,14 @@ static void put_crypt_info(struct fscrypt_inode_info *ci)
 	if (!ci)
 		return;
 
-	if (ci->ci_direct_key)
+	if (ci->ci_policy.version == FSCRYPT_POLICY_V1 && ci->ci_direct_key)
 		fscrypt_put_direct_key(ci->ci_direct_key);
 	else if (ci->ci_owns_key)
 		fscrypt_destroy_prepared_key(ci->ci_inode->i_sb,
 					     &ci->ci_enc_key,
 					     fscrypt_using_inline_encryption(ci));
+	if (ci->ci_policy.version == FSCRYPT_POLICY_V2)
+		kfree_sensitive(ci->ci_dirhash_key);
 
 	mk = ci->ci_master_key;
 	if (mk) {
