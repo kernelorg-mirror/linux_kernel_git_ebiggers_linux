@@ -141,7 +141,7 @@ err_free_tfm:
 
 /*
  * Prepare the crypto transform object or blk-crypto key in @prep_key, given the
- * raw key, encryption mode (@ci->ci_mode), predicate indicating which style of
+ * raw key, encryption mode (@ci->ci_mode_num), predicate indicating which style of
  * key is needed (fscrypt_using_inline_encryption(ci)), IV generation method
  * (fscrypt_policy_flags(&ci->ci_policy)), and data unit size
  * (@ci->ci_data_unit_bits).
@@ -149,14 +149,15 @@ err_free_tfm:
 int fscrypt_prepare_key(union fscrypt_prepared_key *prep_key,
 			const u8 *raw_key, const struct fscrypt_inode_info *ci)
 {
+	struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
 	struct crypto_sync_skcipher *tfm;
 
 	if (fscrypt_using_inline_encryption(ci))
 		return fscrypt_prepare_inline_crypt_key(prep_key, raw_key,
-							ci->ci_mode->keysize,
+							mode->keysize,
 							false, ci);
 
-	tfm = fscrypt_allocate_skcipher(ci->ci_mode, raw_key, ci->ci_inode);
+	tfm = fscrypt_allocate_skcipher(mode, raw_key, ci->ci_inode);
 	if (IS_ERR(tfm))
 		return PTR_ERR(tfm);
 	prep_key->tfm = tfm;
@@ -228,8 +229,8 @@ static int setup_per_mode_enc_key(struct fscrypt_inode_info *ci,
 {
 	const struct inode *inode = ci->ci_inode;
 	const struct super_block *sb = inode->i_sb;
-	struct fscrypt_mode *mode = ci->ci_mode;
-	const u8 mode_num = mode - fscrypt_modes;
+	struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
+	const u8 mode_num = ci->ci_mode_num;
 	union fscrypt_prepared_key *prep_key;
 	struct fscrypt_mode_key *new_node;
 	u8 raw_mode_key[FSCRYPT_MAX_RAW_KEY_SIZE];
@@ -407,7 +408,8 @@ static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
 		fscrypt_hkdf_expand(&mk->mk_secret.hkdf,
 				    HKDF_CONTEXT_PER_FILE_ENC_KEY,
 				    ci->ci_nonce, FSCRYPT_FILE_NONCE_SIZE,
-				    derived_key, ci->ci_mode->keysize);
+				    derived_key,
+				    fscrypt_inode_mode(ci)->keysize);
 		err = fscrypt_set_per_file_enc_key(ci, derived_key);
 		memzero_explicit(derived_key, sizeof(derived_key));
 	}
@@ -431,22 +433,24 @@ static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
  * Otherwise, the KDF can accept any size key, so we enforce a slightly looser
  * requirement: we require that the size of the master key be at least the
  * maximum security strength of any algorithm whose key will be derived from it
- * (but in practice we only need to consider @ci->ci_mode, since any other
- * possible subkeys such as DIRHASH and INODE_HASH will never increase the
- * required key size over @ci->ci_mode).  This allows AES-256-XTS keys to be
- * derived from a 256-bit master key, which is cryptographically sufficient,
- * rather than requiring a 512-bit master key which is unnecessarily long.  (We
- * still allow 512-bit master keys if the user chooses to use them, though.)
+ * (but in practice we only need to consider fscrypt_inode_mode(@ci), since any
+ * other possible subkeys such as DIRHASH and INODE_HASH will never increase the
+ * required key size over fscrypt_inode_mode(@ci)).  This allows AES-256-XTS
+ * keys to be derived from a 256-bit master key, which is cryptographically
+ * sufficient, rather than requiring a 512-bit master key which is unnecessarily
+ * long.  (We still allow 512-bit master keys if the user chooses to use them,
+ * though.)
  */
 static bool fscrypt_valid_master_key_size(const struct fscrypt_master_key *mk,
 					  const struct fscrypt_inode_info *ci)
 {
+	const struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
 	unsigned int min_keysize;
 
 	if (ci->ci_policy.version == FSCRYPT_POLICY_V1)
-		min_keysize = ci->ci_mode->keysize;
+		min_keysize = mode->keysize;
 	else
-		min_keysize = ci->ci_mode->security_strength;
+		min_keysize = mode->security_strength;
 
 	if (mk->mk_secret.size < min_keysize) {
 		fscrypt_warn(NULL,
@@ -619,7 +623,7 @@ fscrypt_setup_encryption_info(struct inode *inode,
 		goto out;
 	}
 	WARN_ON_ONCE(mode->ivsize > FSCRYPT_MAX_IV_SIZE);
-	crypt_info->ci_mode = mode;
+	crypt_info->ci_mode_num = mode - fscrypt_modes;
 
 	crypt_info->ci_data_unit_bits =
 		fscrypt_policy_du_bits(&crypt_info->ci_policy, inode);

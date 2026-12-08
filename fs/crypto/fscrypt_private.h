@@ -263,14 +263,15 @@ struct fscrypt_inode_info {
 	 */
 	u8 ci_data_unit_bits;
 
+	/*
+	 * Encryption mode number (index into fscrypt_modes[]) used for this
+	 * inode.  It corresponds to either the contents or filenames encryption
+	 * mode, depending on the inode type.
+	 */
+	u8 ci_mode_num;
+
 	/* Hashed inode number.  Only set for IV_INO_LBLK_32 */
 	u32 ci_hashed_ino;
-
-	/*
-	 * Encryption mode used for this inode.  It corresponds to either the
-	 * contents or filenames encryption mode, depending on the inode type.
-	 */
-	struct fscrypt_mode *ci_mode;
 
 	/* Back-pointer to the inode */
 	struct inode *ci_inode;
@@ -662,6 +663,12 @@ struct fscrypt_mode {
 };
 
 extern struct fscrypt_mode fscrypt_modes[];
+
+static inline struct fscrypt_mode *
+fscrypt_inode_mode(const struct fscrypt_inode_info *ci)
+{
+	return &fscrypt_modes[ci->ci_mode_num];
+}
 
 int fscrypt_prepare_key(union fscrypt_prepared_key *prep_key,
 			const u8 *raw_key, const struct fscrypt_inode_info *ci);

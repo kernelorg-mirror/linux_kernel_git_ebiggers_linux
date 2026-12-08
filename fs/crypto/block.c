@@ -83,7 +83,7 @@ int fscrypt_prepare_inline_crypt_key(union fscrypt_prepared_key *prep_key,
 	const struct inode *inode = ci->ci_inode;
 	struct super_block *sb = inode->i_sb;
 	bool inlinecrypt = sb->s_flags & SB_INLINECRYPT;
-	struct fscrypt_mode *mode = ci->ci_mode;
+	struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
 	enum blk_crypto_key_type key_type = is_hw_wrapped ?
 		BLK_CRYPTO_KEY_TYPE_HW_WRAPPED : BLK_CRYPTO_KEY_TYPE_RAW;
 	struct blk_crypto_key *blk_key;
@@ -204,7 +204,7 @@ static void fscrypt_generate_dun(const struct fscrypt_inode_info *ci,
 
 	BUILD_BUG_ON(FSCRYPT_MAX_IV_SIZE > BLK_CRYPTO_MAX_IV_SIZE);
 	memset(dun, 0, BLK_CRYPTO_MAX_IV_SIZE);
-	for (i = 0; i < ci->ci_mode->ivsize/sizeof(dun[0]); i++)
+	for (i = 0; i < fscrypt_inode_mode(ci)->ivsize / sizeof(dun[0]); i++)
 		dun[i] = le64_to_cpu(iv.dun[i]);
 }
 

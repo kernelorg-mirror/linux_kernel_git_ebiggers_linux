@@ -131,6 +131,7 @@ find_or_insert_direct_key(struct fscrypt_direct_key *to_insert,
 			  const u8 *raw_key,
 			  const struct fscrypt_inode_info *ci)
 {
+	const struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
 	unsigned long hash_key;
 	struct fscrypt_direct_key *dk;
 
@@ -152,12 +153,12 @@ find_or_insert_direct_key(struct fscrypt_direct_key *to_insert,
 		/* The sb is used at eviction time, so it must be the same. */
 		if (ci->ci_inode->i_sb != dk->dk_sb)
 			continue;
-		if (ci->ci_mode != dk->dk_mode)
+		if (mode != dk->dk_mode)
 			continue;
 		if (dk->dk_is_inline_crypt !=
 		    fscrypt_using_inline_encryption(ci))
 			continue;
-		if (crypto_memneq(raw_key, dk->dk_raw, ci->ci_mode->keysize))
+		if (crypto_memneq(raw_key, dk->dk_raw, mode->keysize))
 			continue;
 		/*
 		 * Use an existing prepared key with the same (descriptor, sb,
@@ -178,6 +179,7 @@ find_or_insert_direct_key(struct fscrypt_direct_key *to_insert,
 static struct fscrypt_direct_key *
 fscrypt_get_direct_key(const struct fscrypt_inode_info *ci, const u8 *raw_key)
 {
+	const struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
 	struct fscrypt_direct_key *dk;
 	int err;
 
@@ -192,14 +194,14 @@ fscrypt_get_direct_key(const struct fscrypt_inode_info *ci, const u8 *raw_key)
 		return ERR_PTR(-ENOMEM);
 	dk->dk_sb = ci->ci_inode->i_sb;
 	refcount_set(&dk->dk_refcount, 1);
-	dk->dk_mode = ci->ci_mode;
+	dk->dk_mode = mode;
 	dk->dk_is_inline_crypt = fscrypt_using_inline_encryption(ci);
 	err = fscrypt_prepare_key(&dk->dk_key, raw_key, ci);
 	if (err)
 		goto err_free_dk;
 	memcpy(dk->dk_descriptor, ci->ci_policy.v1.master_key_descriptor,
 	       FSCRYPT_KEY_DESCRIPTOR_SIZE);
-	memcpy(dk->dk_raw, raw_key, ci->ci_mode->keysize);
+	memcpy(dk->dk_raw, raw_key, mode->keysize);
 
 	return find_or_insert_direct_key(dk, raw_key, ci);
 
@@ -234,12 +236,13 @@ static int setup_v1_file_key_direct(struct fscrypt_inode_info *ci,
  * then derive any other key.  For all new code, use HKDF instead.
  *
  * The master key must be at least as long as the derived key.  If the master
- * key is longer, then only the first ci->ci_mode->keysize bytes are used.
+ * key is longer, then only the first fscrypt_inode_mode(ci)->keysize bytes
+ * are used.
  */
 static int setup_v1_file_key_derived(struct fscrypt_inode_info *ci,
 				     const u8 *raw_master_key)
 {
-	const unsigned int derived_keysize = ci->ci_mode->keysize;
+	const unsigned int derived_keysize = fscrypt_inode_mode(ci)->keysize;
 	u8 derived_key[FSCRYPT_MAX_RAW_KEY_SIZE];
 	struct aes_enckey aes;
 	int err;
@@ -272,17 +275,18 @@ int
 fscrypt_setup_v1_file_key_via_subscribed_keyrings(struct fscrypt_inode_info *ci)
 {
 	const struct super_block *sb = ci->ci_inode->i_sb;
+	const unsigned int keysize = fscrypt_inode_mode(ci)->keysize;
 	struct key *key;
 	const struct fscrypt_key *payload;
 	int err;
 
 	key = find_and_lock_process_key(FSCRYPT_KEY_DESC_PREFIX,
 					ci->ci_policy.v1.master_key_descriptor,
-					ci->ci_mode->keysize, &payload);
+					keysize, &payload);
 	if (key == ERR_PTR(-ENOKEY) && sb->s_cop->legacy_key_prefix) {
 		key = find_and_lock_process_key(sb->s_cop->legacy_key_prefix,
 						ci->ci_policy.v1.master_key_descriptor,
-						ci->ci_mode->keysize, &payload);
+						keysize, &payload);
 	}
 	if (IS_ERR(key))
 		return PTR_ERR(key);
