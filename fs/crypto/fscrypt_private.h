@@ -250,26 +250,6 @@ struct fscrypt_inode_info {
 	/* The key in a form prepared for actual encryption/decryption */
 	union fscrypt_prepared_key ci_enc_key;
 
-	/* True if ci_enc_key should be freed when this struct is freed */
-	u8 ci_owns_key : 1;
-
-	/*
-	 * log2 of the data unit size (granularity of contents encryption) of
-	 * this file.  This is computable from ci_policy and ci_inode but is
-	 * cached here for efficiency.  Only used for regular files.
-	 */
-	u8 ci_data_unit_bits;
-
-	/*
-	 * Encryption mode number (index into fscrypt_modes[]) used for this
-	 * inode.  It corresponds to either the contents or filenames encryption
-	 * mode, depending on the inode type.
-	 */
-	u8 ci_mode_num;
-
-	/* Hashed inode number.  Only set for IV_INO_LBLK_32 */
-	u32 ci_hashed_ino;
-
 	/* Back-pointer to the inode */
 	struct inode *ci_inode;
 
@@ -280,11 +260,19 @@ struct fscrypt_inode_info {
 	 */
 	struct fscrypt_master_key *ci_master_key;
 
-	/*
-	 * Link in list of inodes that were unlocked with the master key.
-	 * Only used when ->ci_master_key is set.
-	 */
-	struct list_head ci_master_key_link;
+	union {
+		/*
+		 * Link in list of inodes that were unlocked with the master
+		 * key.  Only used when ->ci_master_key is set.
+		 */
+		struct list_head ci_master_key_link;
+
+		/*
+		 * For v1 policies unlocked via a process-subscribed keyring
+		 * (->ci_master_key == NULL), the master key descriptor.
+		 */
+		u8 ci_v1_descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE];
+	};
 
 	union {
 		/*
@@ -303,8 +291,41 @@ struct fscrypt_inode_info {
 		siphash_key_t *ci_dirhash_key;
 	};
 
-	/* The encryption policy used by this inode */
-	union fscrypt_policy ci_policy;
+	/* Hashed inode number.  Only set for IV_INO_LBLK_32 */
+	u32 ci_hashed_ino;
+
+	/* True if ci_enc_key should be freed when this struct is freed */
+	u8 ci_owns_key : 1;
+
+	/* True if this inode uses a v2 encryption policy (else v1) */
+	u8 ci_policy_v2 : 1;
+
+	/*
+	 * True if the v2 policy explicitly specified a non-zero
+	 * log2_data_unit_size (stored in ci_data_unit_bits).
+	 */
+	u8 ci_explicit_du_size : 1;
+
+	/*
+	 * log2 of the data unit size (granularity of contents encryption) of
+	 * this file.  This is either the explicit log2_data_unit_size from the
+	 * v2 policy or inode->i_blkbits.
+	 */
+	u8 ci_data_unit_bits;
+
+	/*
+	 * Encryption mode number (index into fscrypt_modes[]) used for this
+	 * inode.  It corresponds to either ci_contents_mode or
+	 * ci_filenames_mode, depending on the inode type.
+	 */
+	u8 ci_mode_num;
+
+	/* Policy flags (FSCRYPT_POLICY_FLAG*) */
+	u8 ci_flags;
+
+	/* Encryption modes from the policy */
+	u8 ci_contents_mode;
+	u8 ci_filenames_mode;
 
 	/* This inode's nonce, copied from the fscrypt_context */
 	u8 ci_nonce[FSCRYPT_FILE_NONCE_SIZE];
@@ -350,8 +371,7 @@ fscrypt_max_file_dun_bits(const struct super_block *sb, int du_bits)
 }
 
 /* fname.c */
-bool __fscrypt_fname_encrypted_size(const union fscrypt_policy *policy,
-				    u32 orig_len, u32 max_len,
+bool __fscrypt_fname_encrypted_size(u8 flags, u32 orig_len, u32 max_len,
 				    u32 *encrypted_len_ret);
 
 /* hkdf.c */
@@ -720,12 +740,41 @@ static inline int fscrypt_require_key(struct inode *inode)
 void fscrypt_put_direct_key(struct fscrypt_direct_key *dk);
 
 int fscrypt_setup_v1_file_key(struct fscrypt_inode_info *ci,
-			      const u8 *raw_master_key);
+			      const u8 *raw_master_key,
+			      const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE]);
 
 int fscrypt_setup_v1_file_key_via_subscribed_keyrings(
 				struct fscrypt_inode_info *ci);
 
 /* policy.c */
+
+static inline void fscrypt_inode_policy(const struct fscrypt_inode_info *ci,
+					union fscrypt_policy *policy)
+{
+	memset(policy, 0, sizeof(*policy));
+	if (ci->ci_policy_v2) {
+		policy->v2.version = FSCRYPT_POLICY_V2;
+		policy->v2.contents_encryption_mode = ci->ci_contents_mode;
+		policy->v2.filenames_encryption_mode = ci->ci_filenames_mode;
+		policy->v2.flags = ci->ci_flags;
+		if (ci->ci_explicit_du_size)
+			policy->v2.log2_data_unit_size = ci->ci_data_unit_bits;
+		memcpy(policy->v2.master_key_identifier,
+		       ci->ci_master_key->mk_spec.u.identifier,
+		       FSCRYPT_KEY_IDENTIFIER_SIZE);
+	} else {
+		const u8 *desc = ci->ci_master_key ?
+			ci->ci_master_key->mk_spec.u.descriptor :
+			ci->ci_v1_descriptor;
+
+		policy->v1.version = FSCRYPT_POLICY_V1;
+		policy->v1.contents_encryption_mode = ci->ci_contents_mode;
+		policy->v1.filenames_encryption_mode = ci->ci_filenames_mode;
+		policy->v1.flags = ci->ci_flags;
+		memcpy(policy->v1.master_key_descriptor, desc,
+		       FSCRYPT_KEY_DESCRIPTOR_SIZE);
+	}
+}
 
 bool fscrypt_policies_equal(const union fscrypt_policy *policy1,
 			    const union fscrypt_policy *policy2);
@@ -737,6 +786,6 @@ bool fscrypt_supported_policy(const union fscrypt_policy *policy_u,
 int fscrypt_policy_from_context(union fscrypt_policy *policy_u,
 				const union fscrypt_context *ctx_u,
 				int ctx_size);
-const union fscrypt_policy *fscrypt_policy_to_inherit(struct inode *dir);
+int fscrypt_policy_to_inherit(struct inode *dir, union fscrypt_policy *policy);
 
 #endif /* _FSCRYPT_PRIVATE_H */

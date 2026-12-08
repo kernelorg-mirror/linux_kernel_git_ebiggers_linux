@@ -453,7 +453,7 @@ static int fscrypt_get_policy(struct inode *inode, union fscrypt_policy *policy)
 	ci = fscrypt_get_inode_info(inode);
 	if (ci) {
 		/* key available, use the cached policy */
-		*policy = ci->ci_policy;
+		fscrypt_inode_policy(ci, policy);
 		return 0;
 	}
 
@@ -715,22 +715,32 @@ int fscrypt_has_permitted_context(struct inode *parent, struct inode *child)
 EXPORT_SYMBOL(fscrypt_has_permitted_context);
 
 /*
- * Return the encryption policy that new files in the directory will inherit, or
- * NULL if none, or an ERR_PTR() on error.  If the directory is encrypted, also
- * ensure that its key is set up, so that the new filename can be encrypted.
+ * Get the encryption policy that new files in the directory will inherit.
+ * If the directory is encrypted, also ensure that its key is set up, so that
+ * the new filename can be encrypted.
+ *
+ * Return: 1 if a policy was written to @policy, 0 if new files won't be
+ *	   encrypted, or a negative errno on error.
  */
-const union fscrypt_policy *fscrypt_policy_to_inherit(struct inode *dir)
+int fscrypt_policy_to_inherit(struct inode *dir, union fscrypt_policy *policy)
 {
+	const union fscrypt_policy *dummy_policy;
 	int err;
 
 	if (IS_ENCRYPTED(dir)) {
 		err = fscrypt_require_key(dir);
 		if (err)
-			return ERR_PTR(err);
-		return &fscrypt_get_inode_info_raw(dir)->ci_policy;
+			return err;
+		fscrypt_inode_policy(fscrypt_get_inode_info_raw(dir), policy);
+		return 1;
 	}
 
-	return fscrypt_get_dummy_policy(dir->i_sb);
+	dummy_policy = fscrypt_get_dummy_policy(dir->i_sb);
+	if (dummy_policy) {
+		*policy = *dummy_policy;
+		return 1;
+	}
+	return 0;
 }
 
 /**
@@ -747,6 +757,7 @@ const union fscrypt_policy *fscrypt_policy_to_inherit(struct inode *dir)
 int fscrypt_context_for_new_inode(void *ctx, struct inode *inode)
 {
 	struct fscrypt_inode_info *ci = fscrypt_get_inode_info_raw(inode);
+	union fscrypt_policy policy;
 
 	BUILD_BUG_ON(sizeof(union fscrypt_context) !=
 			FSCRYPT_SET_CONTEXT_MAX_SIZE);
@@ -755,7 +766,8 @@ int fscrypt_context_for_new_inode(void *ctx, struct inode *inode)
 	if (WARN_ON_ONCE(!ci))
 		return -ENOKEY;
 
-	return fscrypt_new_context(ctx, &ci->ci_policy, ci->ci_nonce);
+	fscrypt_inode_policy(ci, &policy);
+	return fscrypt_new_context(ctx, &policy, ci->ci_nonce);
 }
 EXPORT_SYMBOL_GPL(fscrypt_context_for_new_inode);
 
@@ -784,8 +796,8 @@ int fscrypt_set_context(struct inode *inode, void *fs_data)
 	 * delayed key setup that requires the inode number.
 	 */
 	ci = fscrypt_get_inode_info_raw(inode);
-	if (ci->ci_policy.version == FSCRYPT_POLICY_V2 &&
-	    (ci->ci_policy.v2.flags & FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32))
+	if (ci->ci_policy_v2 &&
+	    (ci->ci_flags & FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32))
 		fscrypt_hash_inode_number(ci, ci->ci_master_key);
 
 	return inode->i_sb->s_cop->set_context(inode, &ctx, ctxsize, fs_data);

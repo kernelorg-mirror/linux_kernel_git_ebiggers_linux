@@ -66,7 +66,7 @@ EXPORT_SYMBOL(fscrypt_free_bounce_page);
 void fscrypt_generate_iv(union fscrypt_iv *iv, u64 index,
 			 const struct fscrypt_inode_info *ci)
 {
-	u8 flags = fscrypt_policy_flags(&ci->ci_policy);
+	u8 flags = ci->ci_flags;
 
 	memset(iv, 0, sizeof(*iv));
 

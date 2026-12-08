@@ -162,12 +162,10 @@ static int fname_decrypt(const struct inode *inode,
 	return 0;
 }
 
-bool __fscrypt_fname_encrypted_size(const union fscrypt_policy *policy,
-				    u32 orig_len, u32 max_len,
+bool __fscrypt_fname_encrypted_size(u8 flags, u32 orig_len, u32 max_len,
 				    u32 *encrypted_len_ret)
 {
-	int padding = 4 << (fscrypt_policy_flags(policy) &
-			    FSCRYPT_POLICY_FLAGS_PAD_MASK);
+	int padding = 4 << (flags & FSCRYPT_POLICY_FLAGS_PAD_MASK);
 	u32 encrypted_len;
 
 	if (orig_len > max_len)
@@ -197,7 +195,7 @@ bool fscrypt_fname_encrypted_size(const struct inode *inode, u32 orig_len,
 {
 	const struct fscrypt_inode_info *ci = fscrypt_get_inode_info_raw(inode);
 
-	return __fscrypt_fname_encrypted_size(&ci->ci_policy, orig_len, max_len,
+	return __fscrypt_fname_encrypted_size(ci->ci_flags, orig_len, max_len,
 					      encrypted_len_ret);
 }
 EXPORT_SYMBOL_GPL(fscrypt_fname_encrypted_size);

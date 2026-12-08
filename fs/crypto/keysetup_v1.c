@@ -129,6 +129,7 @@ void fscrypt_put_direct_key(struct fscrypt_direct_key *dk)
 static struct fscrypt_direct_key *
 find_or_insert_direct_key(struct fscrypt_direct_key *to_insert,
 			  const u8 *raw_key,
+			  const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE],
 			  const struct fscrypt_inode_info *ci)
 {
 	const struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
@@ -142,13 +143,12 @@ find_or_insert_direct_key(struct fscrypt_direct_key *to_insert,
 	 */
 
 	BUILD_BUG_ON(sizeof(hash_key) > FSCRYPT_KEY_DESCRIPTOR_SIZE);
-	memcpy(&hash_key, ci->ci_policy.v1.master_key_descriptor,
-	       sizeof(hash_key));
+	memcpy(&hash_key, descriptor, sizeof(hash_key));
 
 	spin_lock(&fscrypt_direct_keys_lock);
 	hash_for_each_possible(fscrypt_direct_keys, dk, dk_node, hash_key) {
-		if (memcmp(ci->ci_policy.v1.master_key_descriptor,
-			   dk->dk_descriptor, FSCRYPT_KEY_DESCRIPTOR_SIZE) != 0)
+		if (memcmp(descriptor, dk->dk_descriptor,
+			   FSCRYPT_KEY_DESCRIPTOR_SIZE) != 0)
 			continue;
 		/* The sb is used at eviction time, so it must be the same. */
 		if (ci->ci_inode->i_sb != dk->dk_sb)
@@ -177,14 +177,15 @@ find_or_insert_direct_key(struct fscrypt_direct_key *to_insert,
 
 /* Prepare to encrypt directly using the master key in the given mode */
 static struct fscrypt_direct_key *
-fscrypt_get_direct_key(const struct fscrypt_inode_info *ci, const u8 *raw_key)
+fscrypt_get_direct_key(const struct fscrypt_inode_info *ci, const u8 *raw_key,
+		       const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE])
 {
 	const struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
 	struct fscrypt_direct_key *dk;
 	int err;
 
 	/* Is there already a prepared key for this? */
-	dk = find_or_insert_direct_key(NULL, raw_key, ci);
+	dk = find_or_insert_direct_key(NULL, raw_key, descriptor, ci);
 	if (dk)
 		return dk;
 
@@ -199,11 +200,10 @@ fscrypt_get_direct_key(const struct fscrypt_inode_info *ci, const u8 *raw_key)
 	err = fscrypt_prepare_key(&dk->dk_key, raw_key, ci);
 	if (err)
 		goto err_free_dk;
-	memcpy(dk->dk_descriptor, ci->ci_policy.v1.master_key_descriptor,
-	       FSCRYPT_KEY_DESCRIPTOR_SIZE);
+	memcpy(dk->dk_descriptor, descriptor, FSCRYPT_KEY_DESCRIPTOR_SIZE);
 	memcpy(dk->dk_raw, raw_key, mode->keysize);
 
-	return find_or_insert_direct_key(dk, raw_key, ci);
+	return find_or_insert_direct_key(dk, raw_key, descriptor, ci);
 
 err_free_dk:
 	free_direct_key(dk);
@@ -212,11 +212,12 @@ err_free_dk:
 
 /* v1 policy, DIRECT_KEY: use the master key directly */
 static int setup_v1_file_key_direct(struct fscrypt_inode_info *ci,
-				    const u8 *raw_master_key)
+				    const u8 *raw_master_key,
+				    const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE])
 {
 	struct fscrypt_direct_key *dk;
 
-	dk = fscrypt_get_direct_key(ci, raw_master_key);
+	dk = fscrypt_get_direct_key(ci, raw_master_key, descriptor);
 	if (IS_ERR(dk))
 		return PTR_ERR(dk);
 	ci->ci_direct_key = dk;
@@ -263,10 +264,11 @@ static int setup_v1_file_key_derived(struct fscrypt_inode_info *ci,
 }
 
 int fscrypt_setup_v1_file_key(struct fscrypt_inode_info *ci,
-			      const u8 *raw_master_key)
+			      const u8 *raw_master_key,
+			      const u8 descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE])
 {
-	if (ci->ci_policy.v1.flags & FSCRYPT_POLICY_FLAG_DIRECT_KEY)
-		return setup_v1_file_key_direct(ci, raw_master_key);
+	if (ci->ci_flags & FSCRYPT_POLICY_FLAG_DIRECT_KEY)
+		return setup_v1_file_key_direct(ci, raw_master_key, descriptor);
 	else
 		return setup_v1_file_key_derived(ci, raw_master_key);
 }
@@ -281,17 +283,17 @@ fscrypt_setup_v1_file_key_via_subscribed_keyrings(struct fscrypt_inode_info *ci)
 	int err;
 
 	key = find_and_lock_process_key(FSCRYPT_KEY_DESC_PREFIX,
-					ci->ci_policy.v1.master_key_descriptor,
+					ci->ci_v1_descriptor,
 					keysize, &payload);
 	if (key == ERR_PTR(-ENOKEY) && sb->s_cop->legacy_key_prefix) {
 		key = find_and_lock_process_key(sb->s_cop->legacy_key_prefix,
-						ci->ci_policy.v1.master_key_descriptor,
+						ci->ci_v1_descriptor,
 						keysize, &payload);
 	}
 	if (IS_ERR(key))
 		return PTR_ERR(key);
 
-	err = fscrypt_setup_v1_file_key(ci, payload->raw);
+	err = fscrypt_setup_v1_file_key(ci, payload->raw, ci->ci_v1_descriptor);
 	up_read(&key->sem);
 	key_put(key);
 	return err;

@@ -207,7 +207,7 @@ int fscrypt_prepare_setflags(struct inode *inode,
 		if (err)
 			return err;
 		ci = fscrypt_get_inode_info_raw(inode);
-		if (ci->ci_policy.version != FSCRYPT_POLICY_V2)
+		if (!ci->ci_policy_v2)
 			return -EINVAL;
 		mk = ci->ci_master_key;
 		down_read(&mk->mk_sem);
@@ -248,15 +248,18 @@ int fscrypt_prepare_symlink(struct inode *dir, const char *target,
 			    unsigned int len, unsigned int max_len,
 			    struct fscrypt_str *disk_link)
 {
-	const union fscrypt_policy *policy;
+	union fscrypt_policy policy;
+	int err;
 
 	/*
 	 * To calculate the size of the encrypted symlink target we need to know
 	 * the amount of NUL padding, which is determined by the flags set in
 	 * the encryption policy which will be inherited from the directory.
 	 */
-	policy = fscrypt_policy_to_inherit(dir);
-	if (policy == NULL) {
+	err = fscrypt_policy_to_inherit(dir, &policy);
+	if (err < 0)
+		return err;
+	if (err == 0) {
 		/* Not encrypted */
 		disk_link->name = (unsigned char *)target;
 		disk_link->len = len + 1;
@@ -264,8 +267,6 @@ int fscrypt_prepare_symlink(struct inode *dir, const char *target,
 			return -ENAMETOOLONG;
 		return 0;
 	}
-	if (IS_ERR(policy))
-		return PTR_ERR(policy);
 
 	/*
 	 * Calculate the size of the encrypted symlink and verify it won't
@@ -280,7 +281,7 @@ int fscrypt_prepare_symlink(struct inode *dir, const char *target,
 	 */
 	if (max_len <= sizeof(struct fscrypt_symlink_data) + 1)
 		return -ENAMETOOLONG;
-	if (!__fscrypt_fname_encrypted_size(policy, len,
+	if (!__fscrypt_fname_encrypted_size(fscrypt_policy_flags(&policy), len,
 					    max_len - sizeof(struct fscrypt_symlink_data) - 1,
 					    &disk_link->len))
 		return -ENAMETOOLONG;

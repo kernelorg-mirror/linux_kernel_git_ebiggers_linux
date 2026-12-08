@@ -143,8 +143,7 @@ err_free_tfm:
  * Prepare the crypto transform object or blk-crypto key in @prep_key, given the
  * raw key, encryption mode (@ci->ci_mode_num), predicate indicating which style of
  * key is needed (fscrypt_using_inline_encryption(ci)), IV generation method
- * (fscrypt_policy_flags(&ci->ci_policy)), and data unit size
- * (@ci->ci_data_unit_bits).
+ * (@ci->ci_flags), and data unit size (@ci->ci_data_unit_bits).
  */
 int fscrypt_prepare_key(union fscrypt_prepared_key *prep_key,
 			const u8 *raw_key, const struct fscrypt_inode_info *ci)
@@ -381,14 +380,14 @@ static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
 	int err;
 
 	if (mk->mk_secret.is_hw_wrapped &&
-	    !(ci->ci_policy.v2.flags & (FSCRYPT_POLICY_FLAG_IV_INO_LBLK_64 |
-					FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32))) {
+	    !(ci->ci_flags & (FSCRYPT_POLICY_FLAG_IV_INO_LBLK_64 |
+			      FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32))) {
 		fscrypt_warn(ci->ci_inode,
 			     "Hardware-wrapped keys are only supported with IV_INO_LBLK policies");
 		return -EINVAL;
 	}
 
-	if (ci->ci_policy.v2.flags & FSCRYPT_POLICY_FLAG_DIRECT_KEY) {
+	if (ci->ci_flags & FSCRYPT_POLICY_FLAG_DIRECT_KEY) {
 		/*
 		 * DIRECT_KEY: instead of deriving per-file encryption keys, the
 		 * per-file nonce will be included in all the IVs.  But unlike
@@ -399,8 +398,7 @@ static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
 		 */
 		err = setup_per_mode_enc_key(ci, mk, HKDF_CONTEXT_DIRECT_KEY,
 					     false);
-	} else if (ci->ci_policy.v2.flags &
-		   FSCRYPT_POLICY_FLAG_IV_INO_LBLK_64) {
+	} else if (ci->ci_flags & FSCRYPT_POLICY_FLAG_IV_INO_LBLK_64) {
 		/*
 		 * IV_INO_LBLK_64: encryption keys are derived from (master_key,
 		 * mode_num, filesystem_uuid), and inode number is included in
@@ -409,8 +407,7 @@ static int fscrypt_setup_v2_file_key(struct fscrypt_inode_info *ci,
 		 */
 		err = setup_per_mode_enc_key(
 			ci, mk, HKDF_CONTEXT_IV_INO_LBLK_64_KEY, true);
-	} else if (ci->ci_policy.v2.flags &
-		   FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32) {
+	} else if (ci->ci_flags & FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32) {
 		err = fscrypt_setup_iv_ino_lblk_32_key(ci, mk);
 	} else {
 		u8 derived_key[FSCRYPT_MAX_RAW_KEY_SIZE];
@@ -457,7 +454,7 @@ static bool fscrypt_valid_master_key_size(const struct fscrypt_master_key *mk,
 	const struct fscrypt_mode *mode = fscrypt_inode_mode(ci);
 	unsigned int min_keysize;
 
-	if (ci->ci_policy.version == FSCRYPT_POLICY_V1)
+	if (!ci->ci_policy_v2)
 		min_keysize = mode->keysize;
 	else
 		min_keysize = mode->security_strength;
@@ -485,6 +482,7 @@ static bool fscrypt_valid_master_key_size(const struct fscrypt_master_key *mk,
  * starting to use it.
  */
 static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
+				     const union fscrypt_policy *policy,
 				     bool need_dirhash_key,
 				     struct fscrypt_master_key **mk_ret)
 {
@@ -493,7 +491,7 @@ static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 	struct fscrypt_master_key *mk;
 	int err;
 
-	err = fscrypt_policy_to_key_spec(&ci->ci_policy, &mk_spec);
+	err = fscrypt_policy_to_key_spec(policy, &mk_spec);
 	if (err)
 		return err;
 
@@ -509,7 +507,7 @@ static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 		 * this key at mount time and cleaning up on mount failure.
 		 */
 		if (dummy_policy &&
-		    fscrypt_policies_equal(dummy_policy, &ci->ci_policy)) {
+		    fscrypt_policies_equal(dummy_policy, policy)) {
 			err = fscrypt_add_test_dummy_key(sb, &mk_spec);
 			if (err)
 				return err;
@@ -517,7 +515,7 @@ static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 		}
 	}
 	if (unlikely(!mk)) {
-		if (ci->ci_policy.version != FSCRYPT_POLICY_V1)
+		if (policy->version != FSCRYPT_POLICY_V1)
 			return -ENOKEY;
 
 		/*
@@ -525,7 +523,13 @@ static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 		 * the current task's subscribed keyrings too.  Don't move this
 		 * to before the search of ->s_master_keys, since users
 		 * shouldn't be able to override filesystem-level keys.
+		 *
+		 * ->ci_master_key will remain NULL, so ->ci_master_key_link
+		 * won't be used and we can store the key descriptor in
+		 * ->ci_v1_descriptor instead.
 		 */
+		memcpy(ci->ci_v1_descriptor, policy->v1.master_key_descriptor,
+		       FSCRYPT_KEY_DESCRIPTOR_SIZE);
 		return fscrypt_setup_v1_file_key_via_subscribed_keyrings(ci);
 	}
 	down_read(&mk->mk_sem);
@@ -541,7 +545,7 @@ static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 		goto out_release_key;
 	}
 
-	switch (ci->ci_policy.version) {
+	switch (policy->version) {
 	case FSCRYPT_POLICY_V1:
 		if (WARN_ON_ONCE(mk->mk_secret.is_hw_wrapped)) {
 			/*
@@ -551,7 +555,8 @@ static int setup_file_encryption_key(struct fscrypt_inode_info *ci,
 			err = -EINVAL;
 			goto out_release_key;
 		}
-		err = fscrypt_setup_v1_file_key(ci, mk->mk_secret.bytes);
+		err = fscrypt_setup_v1_file_key(ci, mk->mk_secret.bytes,
+						policy->v1.master_key_descriptor);
 		break;
 	case FSCRYPT_POLICY_V2:
 		err = fscrypt_setup_v2_file_key(ci, mk, need_dirhash_key);
@@ -580,13 +585,13 @@ static void put_crypt_info(struct fscrypt_inode_info *ci)
 	if (!ci)
 		return;
 
-	if (ci->ci_policy.version == FSCRYPT_POLICY_V1 && ci->ci_direct_key)
+	if (!ci->ci_policy_v2 && ci->ci_direct_key)
 		fscrypt_put_direct_key(ci->ci_direct_key);
 	else if (ci->ci_owns_key)
 		fscrypt_destroy_prepared_key(ci->ci_inode->i_sb,
 					     &ci->ci_enc_key,
 					     fscrypt_using_inline_encryption(ci));
-	if (ci->ci_policy.version == FSCRYPT_POLICY_V2)
+	if (ci->ci_policy_v2)
 		kfree_sensitive(ci->ci_dirhash_key);
 
 	mk = ci->ci_master_key;
@@ -626,10 +631,16 @@ fscrypt_setup_encryption_info(struct inode *inode,
 		return -ENOMEM;
 
 	crypt_info->ci_inode = inode;
-	crypt_info->ci_policy = *policy;
+	crypt_info->ci_policy_v2 = (policy->version == FSCRYPT_POLICY_V2);
+	crypt_info->ci_explicit_du_size =
+		(policy->version == FSCRYPT_POLICY_V2 &&
+		 policy->v2.log2_data_unit_size != 0);
+	crypt_info->ci_contents_mode = fscrypt_policy_contents_mode(policy);
+	crypt_info->ci_filenames_mode = fscrypt_policy_fnames_mode(policy);
+	crypt_info->ci_flags = fscrypt_policy_flags(policy);
 	memcpy(crypt_info->ci_nonce, nonce, FSCRYPT_FILE_NONCE_SIZE);
 
-	mode = select_encryption_mode(&crypt_info->ci_policy, inode);
+	mode = select_encryption_mode(policy, inode);
 	if (IS_ERR(mode)) {
 		res = PTR_ERR(mode);
 		goto out;
@@ -637,10 +648,10 @@ fscrypt_setup_encryption_info(struct inode *inode,
 	WARN_ON_ONCE(mode->ivsize > FSCRYPT_MAX_IV_SIZE);
 	crypt_info->ci_mode_num = mode - fscrypt_modes;
 
-	crypt_info->ci_data_unit_bits =
-		fscrypt_policy_du_bits(&crypt_info->ci_policy, inode);
+	crypt_info->ci_data_unit_bits = fscrypt_policy_du_bits(policy, inode);
 
-	res = setup_file_encryption_key(crypt_info, need_dirhash_key, &mk);
+	res = setup_file_encryption_key(crypt_info, policy, need_dirhash_key,
+					&mk);
 	if (res)
 		goto out;
 
@@ -774,15 +785,14 @@ int fscrypt_get_encryption_info(struct inode *inode, bool allow_unsupported)
 int fscrypt_prepare_new_inode(struct inode *dir, struct inode *inode,
 			      bool *encrypt_ret)
 {
-	const union fscrypt_policy *policy;
+	union fscrypt_policy policy;
 	u8 nonce[FSCRYPT_FILE_NONCE_SIZE];
 	bool need_dirhash_key;
+	int err;
 
-	policy = fscrypt_policy_to_inherit(dir);
-	if (policy == NULL)
-		return 0;
-	if (IS_ERR(policy))
-		return PTR_ERR(policy);
+	err = fscrypt_policy_to_inherit(dir, &policy);
+	if (err <= 0)
+		return err;
 
 	if (WARN_ON_ONCE(inode->i_blkbits == 0))
 		return -EINVAL;
@@ -801,7 +811,7 @@ int fscrypt_prepare_new_inode(struct inode *dir, struct inode *inode,
 
 	need_dirhash_key = IS_CASEFOLDED(dir) && S_ISDIR(inode->i_mode);
 
-	if (need_dirhash_key && policy->version == FSCRYPT_POLICY_V1) {
+	if (need_dirhash_key && policy.version == FSCRYPT_POLICY_V1) {
 		/*
 		 * Normally this case was already rejected.  However,
 		 * "test_dummy_encryption=v1" bypasses the normal checks.
@@ -815,7 +825,7 @@ int fscrypt_prepare_new_inode(struct inode *dir, struct inode *inode,
 	*encrypt_ret = true;
 
 	get_random_bytes(nonce, FSCRYPT_FILE_NONCE_SIZE);
-	return fscrypt_setup_encryption_info(inode, policy, nonce,
+	return fscrypt_setup_encryption_info(inode, &policy, nonce,
 					     need_dirhash_key);
 }
 EXPORT_SYMBOL_GPL(fscrypt_prepare_new_inode);
