@@ -95,7 +95,8 @@ struct fscrypt_direct_key {
 	struct hlist_node		dk_node;
 	refcount_t			dk_refcount;
 	const struct fscrypt_mode	*dk_mode;
-	struct fscrypt_prepared_key	dk_key;
+	union fscrypt_prepared_key	dk_key;
+	bool				dk_is_inline_crypt;
 	u8				dk_descriptor[FSCRYPT_KEY_DESCRIPTOR_SIZE];
 	u8				dk_raw[FSCRYPT_MAX_RAW_KEY_SIZE];
 };
@@ -103,7 +104,8 @@ struct fscrypt_direct_key {
 static void free_direct_key(struct fscrypt_direct_key *dk)
 {
 	if (dk) {
-		fscrypt_destroy_prepared_key(dk->dk_sb, &dk->dk_key);
+		fscrypt_destroy_prepared_key(dk->dk_sb, &dk->dk_key,
+					     dk->dk_is_inline_crypt);
 		kfree_sensitive(dk);
 	}
 }
@@ -152,7 +154,8 @@ find_or_insert_direct_key(struct fscrypt_direct_key *to_insert,
 			continue;
 		if (ci->ci_mode != dk->dk_mode)
 			continue;
-		if (!fscrypt_is_key_prepared(&dk->dk_key, ci))
+		if (dk->dk_is_inline_crypt !=
+		    fscrypt_using_inline_encryption(ci))
 			continue;
 		if (crypto_memneq(raw_key, dk->dk_raw, ci->ci_mode->keysize))
 			continue;
@@ -190,6 +193,7 @@ fscrypt_get_direct_key(const struct fscrypt_inode_info *ci, const u8 *raw_key)
 	dk->dk_sb = ci->ci_inode->i_sb;
 	refcount_set(&dk->dk_refcount, 1);
 	dk->dk_mode = ci->ci_mode;
+	dk->dk_is_inline_crypt = fscrypt_using_inline_encryption(ci);
 	err = fscrypt_prepare_key(&dk->dk_key, raw_key, ci);
 	if (err)
 		goto err_free_dk;

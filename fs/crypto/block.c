@@ -75,7 +75,7 @@ static void fscrypt_log_blk_crypto_impl(struct fscrypt_mode *mode,
 	}
 }
 
-int fscrypt_prepare_inline_crypt_key(struct fscrypt_prepared_key *prep_key,
+int fscrypt_prepare_inline_crypt_key(union fscrypt_prepared_key *prep_key,
 				     const u8 *key_bytes, size_t key_size,
 				     bool is_hw_wrapped,
 				     const struct fscrypt_inode_info *ci)
@@ -145,7 +145,7 @@ fail:
 }
 
 void fscrypt_destroy_inline_crypt_key(struct super_block *sb,
-				      struct fscrypt_prepared_key *prep_key)
+				      union fscrypt_prepared_key *prep_key)
 {
 	struct blk_crypto_key *blk_key = prep_key->blk_key;
 	struct block_device *devs[FSCRYPT_MAX_DEVICES];

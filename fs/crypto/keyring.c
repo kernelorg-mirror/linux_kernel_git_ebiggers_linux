@@ -114,7 +114,8 @@ void fscrypt_put_master_key_activeref(struct super_block *sb,
 	 * concurrent readers, so we don't need list_del_rcu() for example.)
 	 */
 	list_for_each_entry_safe(node, tmp, &mk->mk_mode_keys, link) {
-		fscrypt_destroy_prepared_key(sb, &node->key);
+		fscrypt_destroy_prepared_key(sb, &node->key,
+					     node->is_inline_crypt);
 		list_del(&node->link);
 		kfree(node);
 	}

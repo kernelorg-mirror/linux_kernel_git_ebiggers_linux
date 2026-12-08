@@ -146,7 +146,7 @@ err_free_tfm:
  * (fscrypt_policy_flags(&ci->ci_policy)), and data unit size
  * (@ci->ci_data_unit_bits).
  */
-int fscrypt_prepare_key(struct fscrypt_prepared_key *prep_key,
+int fscrypt_prepare_key(union fscrypt_prepared_key *prep_key,
 			const u8 *raw_key, const struct fscrypt_inode_info *ci)
 {
 	struct crypto_sync_skcipher *tfm;
@@ -163,12 +163,15 @@ int fscrypt_prepare_key(struct fscrypt_prepared_key *prep_key,
 	return 0;
 }
 
-/* Destroy a crypto transform object and/or blk-crypto key. */
+/* Destroy a crypto transform object or blk-crypto key. */
 void fscrypt_destroy_prepared_key(struct super_block *sb,
-				  struct fscrypt_prepared_key *prep_key)
+				  union fscrypt_prepared_key *prep_key,
+				  bool is_inline_crypt)
 {
-	crypto_free_sync_skcipher(prep_key->tfm);
-	fscrypt_destroy_inline_crypt_key(sb, prep_key);
+	if (is_inline_crypt)
+		fscrypt_destroy_inline_crypt_key(sb, prep_key);
+	else
+		crypto_free_sync_skcipher(prep_key->tfm);
 	memzero_explicit(prep_key, sizeof(*prep_key));
 }
 
@@ -190,10 +193,11 @@ int fscrypt_set_per_file_enc_key(struct fscrypt_inode_info *ci,
  * The caller must hold ->mk_sem for reading and ->mk_present must be true,
  * ensuring that ->mk_mode_keys is still append-only.
  */
-static struct fscrypt_prepared_key *
+static union fscrypt_prepared_key *
 fscrypt_find_mode_key(struct fscrypt_master_key *mk, u8 hkdf_context,
 		      u8 mode_num, const struct fscrypt_inode_info *ci)
 {
+	bool is_inline_crypt = fscrypt_using_inline_encryption(ci);
 	struct fscrypt_mode_key *node;
 
 	/*
@@ -206,7 +210,7 @@ fscrypt_find_mode_key(struct fscrypt_master_key *mk, u8 hkdf_context,
 		if (node->hkdf_context == hkdf_context &&
 		    node->mode_num == mode_num &&
 		    node->data_unit_bits == ci->ci_data_unit_bits &&
-		    fscrypt_is_key_prepared(&node->key, ci)) {
+		    node->is_inline_crypt == is_inline_crypt) {
 			/*
 			 * Upgrade the RCU dereference to a full ACQUIRE, so
 			 * that blk-crypto global state is seen as initialized.
@@ -226,7 +230,7 @@ static int setup_per_mode_enc_key(struct fscrypt_inode_info *ci,
 	const struct super_block *sb = inode->i_sb;
 	struct fscrypt_mode *mode = ci->ci_mode;
 	const u8 mode_num = mode - fscrypt_modes;
-	struct fscrypt_prepared_key *prep_key;
+	union fscrypt_prepared_key *prep_key;
 	struct fscrypt_mode_key *new_node;
 	u8 raw_mode_key[FSCRYPT_MAX_RAW_KEY_SIZE];
 	u8 hkdf_info[sizeof(mode_num) + sizeof(sb->s_uuid)];
@@ -253,6 +257,7 @@ static int setup_per_mode_enc_key(struct fscrypt_inode_info *ci,
 	new_node->hkdf_context = hkdf_context;
 	new_node->mode_num = mode_num;
 	new_node->data_unit_bits = ci->ci_data_unit_bits;
+	new_node->is_inline_crypt = fscrypt_using_inline_encryption(ci);
 	prep_key = &new_node->key;
 
 	if (mk->mk_secret.is_hw_wrapped && S_ISREG(inode->i_mode)) {
@@ -565,7 +570,8 @@ static void put_crypt_info(struct fscrypt_inode_info *ci)
 		fscrypt_put_direct_key(ci->ci_direct_key);
 	else if (ci->ci_owns_key)
 		fscrypt_destroy_prepared_key(ci->ci_inode->i_sb,
-					     &ci->ci_enc_key);
+					     &ci->ci_enc_key,
+					     fscrypt_using_inline_encryption(ci));
 
 	mk = ci->ci_master_key;
 	if (mk) {

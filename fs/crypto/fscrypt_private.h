@@ -215,13 +215,13 @@ fscrypt_policy_du_bits(const union fscrypt_policy *policy,
 }
 
 /**
- * struct fscrypt_prepared_key - a key prepared for actual encryption/decryption
+ * union fscrypt_prepared_key - a key prepared for actual encryption/decryption
  * @tfm: crypto API transform object
  * @blk_key: key for blk-crypto
  *
- * Only one of the fields is non-NULL.
+ * Which field is active is determined by fscrypt_using_inline_encryption().
  */
-struct fscrypt_prepared_key {
+union fscrypt_prepared_key {
 	struct crypto_sync_skcipher *tfm;
 #ifdef CONFIG_FS_ENCRYPTION_INLINE_CRYPT
 	struct blk_crypto_key *blk_key;
@@ -230,11 +230,12 @@ struct fscrypt_prepared_key {
 
 /* An entry in the linked list ->mk_mode_keys */
 struct fscrypt_mode_key {
-	struct fscrypt_prepared_key key;
+	union fscrypt_prepared_key key;
 	struct list_head link;
 	u8 hkdf_context;
 	u8 mode_num;
 	u8 data_unit_bits;
+	bool is_inline_crypt;
 };
 
 /*
@@ -247,7 +248,7 @@ struct fscrypt_mode_key {
 struct fscrypt_inode_info {
 
 	/* The key in a form prepared for actual encryption/decryption */
-	struct fscrypt_prepared_key ci_enc_key;
+	union fscrypt_prepared_key ci_enc_key;
 
 	/* True if ci_enc_key should be freed when this struct is freed */
 	u8 ci_owns_key : 1;
@@ -386,30 +387,17 @@ fscrypt_using_inline_encryption(const struct fscrypt_inode_info *ci)
 	return S_ISREG(inode->i_mode) && inode->i_sb->s_cop->is_block_based;
 }
 
-int fscrypt_prepare_inline_crypt_key(struct fscrypt_prepared_key *prep_key,
+int fscrypt_prepare_inline_crypt_key(union fscrypt_prepared_key *prep_key,
 				     const u8 *key_bytes, size_t key_size,
 				     bool is_hw_wrapped,
 				     const struct fscrypt_inode_info *ci);
 
 void fscrypt_destroy_inline_crypt_key(struct super_block *sb,
-				      struct fscrypt_prepared_key *prep_key);
+				      union fscrypt_prepared_key *prep_key);
 
 int fscrypt_derive_sw_secret(struct super_block *sb,
 			     const u8 *wrapped_key, size_t wrapped_key_size,
 			     u8 sw_secret[BLK_CRYPTO_SW_SECRET_SIZE]);
-
-/*
- * Check whether the crypto transform or blk-crypto key has been allocated in
- * @prep_key, depending on which encryption implementation the file will use.
- */
-static inline bool
-fscrypt_is_key_prepared(const struct fscrypt_prepared_key *prep_key,
-			const struct fscrypt_inode_info *ci)
-{
-	if (fscrypt_using_inline_encryption(ci))
-		return prep_key->blk_key != NULL;
-	return prep_key->tfm != NULL;
-}
 
 #else /* CONFIG_FS_ENCRYPTION_INLINE_CRYPT */
 
@@ -420,7 +408,7 @@ fscrypt_using_inline_encryption(const struct fscrypt_inode_info *ci)
 }
 
 static inline int
-fscrypt_prepare_inline_crypt_key(struct fscrypt_prepared_key *prep_key,
+fscrypt_prepare_inline_crypt_key(union fscrypt_prepared_key *prep_key,
 				 const u8 *key_bytes, size_t key_size,
 				 bool is_hw_wrapped,
 				 const struct fscrypt_inode_info *ci)
@@ -431,7 +419,7 @@ fscrypt_prepare_inline_crypt_key(struct fscrypt_prepared_key *prep_key,
 
 static inline void
 fscrypt_destroy_inline_crypt_key(struct super_block *sb,
-				 struct fscrypt_prepared_key *prep_key)
+				 union fscrypt_prepared_key *prep_key)
 {
 }
 
@@ -442,13 +430,6 @@ fscrypt_derive_sw_secret(struct super_block *sb,
 {
 	fscrypt_warn(NULL, "kernel doesn't support hardware-wrapped keys");
 	return -EOPNOTSUPP;
-}
-
-static inline bool
-fscrypt_is_key_prepared(const struct fscrypt_prepared_key *prep_key,
-			const struct fscrypt_inode_info *ci)
-{
-	return prep_key->tfm != NULL;
 }
 #endif /* !CONFIG_FS_ENCRYPTION_INLINE_CRYPT */
 
@@ -682,11 +663,12 @@ struct fscrypt_mode {
 
 extern struct fscrypt_mode fscrypt_modes[];
 
-int fscrypt_prepare_key(struct fscrypt_prepared_key *prep_key,
+int fscrypt_prepare_key(union fscrypt_prepared_key *prep_key,
 			const u8 *raw_key, const struct fscrypt_inode_info *ci);
 
 void fscrypt_destroy_prepared_key(struct super_block *sb,
-				  struct fscrypt_prepared_key *prep_key);
+				  union fscrypt_prepared_key *prep_key,
+				  bool is_inline_crypt);
 
 int fscrypt_set_per_file_enc_key(struct fscrypt_inode_info *ci,
 				 const u8 *raw_key);

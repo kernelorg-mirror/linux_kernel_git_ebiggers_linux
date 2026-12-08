@@ -102,8 +102,10 @@ static int fscrypt_crypt_data_unit(const struct fscrypt_inode_info *ci,
 
 	if (WARN_ON_ONCE(ci == NULL)) /* File hasn't been opened yet? */
 		return -ENOKEY;
+	if (WARN_ON_ONCE(fscrypt_using_inline_encryption(ci)))
+		return -EINVAL;
 	tfm = ci->ci_enc_key.tfm;
-	if (WARN_ON_ONCE(tfm == NULL)) /* Called on block-based filesystem? */
+	if (WARN_ON_ONCE(tfm == NULL))
 		return -ENOKEY;
 
 	if (WARN_ON_ONCE(len <= 0))
