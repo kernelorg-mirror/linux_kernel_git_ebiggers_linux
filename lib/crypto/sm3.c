@@ -130,8 +130,9 @@ static void sm3_block_generic(struct sm3_block_state *state,
 #undef W1
 #undef W2
 
-static void __maybe_unused sm3_blocks_generic(struct sm3_block_state *state,
-					      const u8 *data, size_t nblocks)
+static noinline_for_stack void __maybe_unused
+sm3_blocks_generic(struct sm3_block_state *state,
+		   const u8 *data, size_t nblocks)
 {
 	u32 W[16];
 
