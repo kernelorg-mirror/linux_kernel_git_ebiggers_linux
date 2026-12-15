@@ -112,8 +112,9 @@ static void sha1_block_generic(struct sha1_block_state *state,
 	state->h[4] += E;
 }
 
-static void __maybe_unused sha1_blocks_generic(struct sha1_block_state *state,
-					       const u8 *data, size_t nblocks)
+static noinline_for_stack void __maybe_unused
+sha1_blocks_generic(struct sha1_block_state *state,
+		    const u8 *data, size_t nblocks)
 {
 	u32 workspace[SHA1_WORKSPACE_WORDS];
 
