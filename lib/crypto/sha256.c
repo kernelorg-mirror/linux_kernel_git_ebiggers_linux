@@ -142,7 +142,7 @@ static void sha256_block_generic(struct sha256_block_state *state,
 	state->h[7] += h;
 }
 
-static void __maybe_unused
+static noinline_for_stack void __maybe_unused
 sha256_blocks_generic(struct sha256_block_state *state,
 		      const u8 *data, size_t nblocks)
 {
