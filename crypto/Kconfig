@@ -85,7 +85,6 @@ config CRYPTO_SKCIPHER
 	tristate
 	select CRYPTO_SKCIPHER2
 	select CRYPTO_ALGAPI
-	select CRYPTO_ECB
 
 config CRYPTO_SKCIPHER2
 	tristate
@@ -364,10 +363,7 @@ config CRYPTO_AES
 	select CRYPTO_LIB_AES_XTS if CRYPTO_XTS != n
 	select CRYPTO_AEAD if CRYPTO_GCM != n || CRYPTO_CCM != n
 	select CRYPTO_HASH if CRYPTO_CMAC != n || CRYPTO_XCBC != n || CRYPTO_CCM != n
-	# CRYPTO_SKCIPHER should be selected only if a mode that needs it is
-	# enabled, but that doesn't work due to a recursive dependency caused by
-	# CRYPTO_SKCIPHER selecting CRYPTO_ECB.  So just always select it.
-	select CRYPTO_SKCIPHER
+	select CRYPTO_SKCIPHER if CRYPTO_ECB != n || CRYPTO_CBC != n || CRYPTO_CTS != n || CRYPTO_CTR != n || CRYPTO_XCTR != n || CRYPTO_XTS != n
 	help
 	  AES cipher algorithms (Rijndael)(FIPS-197, ISO/IEC 18033-3)
 
@@ -594,7 +590,7 @@ config CRYPTO_CTS
 
 config CRYPTO_ECB
 	tristate "ECB (Electronic Codebook)"
-	select CRYPTO_SKCIPHER2
+	select CRYPTO_SKCIPHER
 	select CRYPTO_MANAGER
 	help
 	  ECB (Electronic Codebook) mode (NIST SP800-38A)

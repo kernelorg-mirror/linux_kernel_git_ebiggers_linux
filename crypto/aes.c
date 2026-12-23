@@ -1284,7 +1284,7 @@ static int __init crypto_aes_mod_init(void)
 						ARRAY_SIZE(skcipher_algs));
 		if (err)
 			goto err_unregister_macs;
-	}
+	} /* Else, CONFIG_CRYPTO_SKCIPHER might not be enabled. */
 
 	if (ARRAY_SIZE(aead_algs) > 0) {
 		err = crypto_register_aeads(aead_algs, ARRAY_SIZE(aead_algs));
