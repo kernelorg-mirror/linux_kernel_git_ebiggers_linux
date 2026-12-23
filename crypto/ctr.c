@@ -259,7 +259,7 @@ static int crypto_rfc3686_create(struct crypto_template *tmpl,
 {
 	struct skcipher_instance *inst;
 	struct crypto_skcipher_spawn *spawn;
-	struct skcipher_alg_common *alg;
+	struct skcipher_alg *alg;
 	u32 mask;
 	int err;
 
@@ -278,7 +278,7 @@ static int crypto_rfc3686_create(struct crypto_template *tmpl,
 	if (err)
 		goto err_free_inst;
 
-	alg = crypto_spawn_skcipher_alg_common(spawn);
+	alg = crypto_spawn_skcipher_alg(spawn);
 
 	/* We only support 16-byte blocks. */
 	err = -EINVAL;

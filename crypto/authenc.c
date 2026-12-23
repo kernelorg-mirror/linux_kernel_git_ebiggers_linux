@@ -362,7 +362,7 @@ static int crypto_authenc_create(struct crypto_template *tmpl,
 	u32 mask;
 	struct aead_instance *inst;
 	struct authenc_instance_ctx *ctx;
-	struct skcipher_alg_common *enc;
+	struct skcipher_alg *enc;
 	struct hash_alg_common *auth;
 	struct crypto_alg *auth_base;
 	int err;
@@ -387,7 +387,7 @@ static int crypto_authenc_create(struct crypto_template *tmpl,
 				   crypto_attr_alg_name(tb[2]), 0, mask);
 	if (err)
 		goto err_free_inst;
-	enc = crypto_spawn_skcipher_alg_common(&ctx->enc);
+	enc = crypto_spawn_skcipher_alg(&ctx->enc);
 
 	ctx->reqoff = 2 * auth->digestsize;
 

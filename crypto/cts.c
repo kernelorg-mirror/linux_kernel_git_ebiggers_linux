@@ -324,7 +324,7 @@ static void crypto_cts_free(struct skcipher_instance *inst)
 static int crypto_cts_create(struct crypto_template *tmpl, struct rtattr **tb)
 {
 	struct crypto_skcipher_spawn *spawn;
-	struct skcipher_alg_common *alg;
+	struct skcipher_alg *alg;
 	struct skcipher_instance *inst;
 	u32 mask;
 	int err;
@@ -344,7 +344,7 @@ static int crypto_cts_create(struct crypto_template *tmpl, struct rtattr **tb)
 	if (err)
 		goto err_free_inst;
 
-	alg = crypto_spawn_skcipher_alg_common(spawn);
+	alg = crypto_spawn_skcipher_alg(spawn);
 
 	err = -EINVAL;
 	if (alg->ivsize != alg->base.cra_blocksize)

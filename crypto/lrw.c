@@ -297,7 +297,7 @@ static void lrw_free_instance(struct skcipher_instance *inst)
 static int lrw_create(struct crypto_template *tmpl, struct rtattr **tb)
 {
 	struct crypto_skcipher_spawn *spawn;
-	struct skcipher_alg_common *alg;
+	struct skcipher_alg *alg;
 	struct skcipher_instance *inst;
 	const char *cipher_name;
 	char ecb_name[CRYPTO_MAX_ALG_NAME];
@@ -334,7 +334,7 @@ static int lrw_create(struct crypto_template *tmpl, struct rtattr **tb)
 	if (err)
 		goto err_free_inst;
 
-	alg = crypto_spawn_skcipher_alg_common(spawn);
+	alg = crypto_spawn_skcipher_alg(spawn);
 
 	err = -EINVAL;
 	if (alg->base.cra_blocksize != LRW_BLOCK_SIZE)

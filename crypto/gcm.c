@@ -333,7 +333,7 @@ static void crypto_gcm_free(struct aead_instance *inst)
 static int crypto_gcm_create_common(struct crypto_template *tmpl,
 				    struct rtattr **tb, const char *ctr_name)
 {
-	struct skcipher_alg_common *ctr;
+	struct skcipher_alg *ctr;
 	u32 mask;
 	struct aead_instance *inst;
 	struct gcm_instance_ctx *ctx;
@@ -352,7 +352,7 @@ static int crypto_gcm_create_common(struct crypto_template *tmpl,
 				   ctr_name, 0, mask);
 	if (err)
 		goto err_free_inst;
-	ctr = crypto_spawn_skcipher_alg_common(&ctx->ctr);
+	ctr = crypto_spawn_skcipher_alg(&ctx->ctr);
 
 	/* The skcipher algorithm must be CTR mode, using 16-byte blocks. */
 	err = -EINVAL;

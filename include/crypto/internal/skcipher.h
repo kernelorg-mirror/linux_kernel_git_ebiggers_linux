@@ -112,10 +112,10 @@ static inline void crypto_drop_skcipher(struct crypto_skcipher_spawn *spawn)
 	crypto_drop_spawn(&spawn->base);
 }
 
-static inline struct skcipher_alg_common *crypto_spawn_skcipher_alg_common(
+static inline struct skcipher_alg *crypto_spawn_skcipher_alg(
 	struct crypto_skcipher_spawn *spawn)
 {
-	return container_of(spawn->base.alg, struct skcipher_alg_common, base);
+	return container_of(spawn->base.alg, struct skcipher_alg, base);
 }
 
 static inline struct crypto_skcipher *crypto_spawn_skcipher(

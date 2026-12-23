@@ -374,7 +374,7 @@ static int chachapoly_create(struct crypto_template *tmpl, struct rtattr **tb,
 	u32 mask;
 	struct aead_instance *inst;
 	struct chachapoly_instance_ctx *ctx;
-	struct skcipher_alg_common *chacha;
+	struct skcipher_alg *chacha;
 	const char *poly_name;
 	int err;
 
@@ -395,7 +395,7 @@ static int chachapoly_create(struct crypto_template *tmpl, struct rtattr **tb,
 				   crypto_attr_alg_name(tb[1]), 0, mask);
 	if (err)
 		goto err_free_inst;
-	chacha = crypto_spawn_skcipher_alg_common(&ctx->chacha);
+	chacha = crypto_spawn_skcipher_alg(&ctx->chacha);
 
 	poly_name = crypto_attr_alg_name(tb[2]);
 	if (IS_ERR(poly_name)) {

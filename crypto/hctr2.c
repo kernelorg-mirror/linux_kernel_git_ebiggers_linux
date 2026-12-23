@@ -325,7 +325,7 @@ static void hctr2_free_instance(struct skcipher_instance *inst)
 static int hctr2_create_common(struct crypto_template *tmpl, struct rtattr **tb,
 			       const char *xctr_name)
 {
-	struct skcipher_alg_common *xctr_alg;
+	struct skcipher_alg *xctr_alg;
 	u32 mask;
 	struct skcipher_instance *inst;
 	struct hctr2_instance_ctx *ictx;
@@ -349,7 +349,7 @@ static int hctr2_create_common(struct crypto_template *tmpl, struct rtattr **tb,
 				   xctr_name, 0, mask);
 	if (err)
 		goto err_free_inst;
-	xctr_alg = crypto_spawn_skcipher_alg_common(&ictx->xctr_spawn);
+	xctr_alg = crypto_spawn_skcipher_alg(&ictx->xctr_spawn);
 
 	err = -EINVAL;
 	if (strncmp(xctr_alg->base.cra_name, "xctr(", 5))

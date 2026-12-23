@@ -54,8 +54,8 @@ struct crypto_sync_skcipher {
 	struct crypto_skcipher base;
 };
 
-/*
- * struct skcipher_alg_common - common properties of skcipher_alg
+/**
+ * struct skcipher_alg - symmetric key cipher definition
  * @min_keysize: Minimum key size supported by the transformation. This is the
  *		 smallest key length supported by this transformation algorithm.
  *		 This must be set to one of the pre-defined values as this is
@@ -66,26 +66,6 @@ struct crypto_sync_skcipher {
  *		 This must be set to one of the pre-defined values as this is
  *		 not hardware specific. Possible values for this field can be
  *		 found via git grep "_MAX_KEY_SIZE" include/crypto/
- * @ivsize: IV size applicable for transformation. The consumer must provide an
- *	    IV of exactly that size to perform the encrypt or decrypt operation.
- * @chunksize: Equal to the block size except for stream ciphers such as
- *	       CTR where it is set to the underlying block size.
- * @statesize: Size of the internal state for the algorithm.
- * @base: Definition of a generic crypto algorithm.
- */
-#define SKCIPHER_ALG_COMMON {		\
-	unsigned int min_keysize;	\
-	unsigned int max_keysize;	\
-	unsigned int ivsize;		\
-	unsigned int chunksize;		\
-	unsigned int statesize;		\
-					\
-	struct crypto_alg base;		\
-}
-struct skcipher_alg_common SKCIPHER_ALG_COMMON;
-
-/**
- * struct skcipher_alg - symmetric key cipher definition
  * @setkey: Set key for the transformation. This function is used to either
  *	    program a supplied key into the hardware or store the key in the
  *	    transformation context for programming it later. Note that this
@@ -131,11 +111,15 @@ struct skcipher_alg_common SKCIPHER_ALG_COMMON;
  * @exit: Deinitialize the cryptographic transformation object. This is a
  *	  counterpart to @init, used to remove various changes set in
  *	  @init.
+ * @ivsize: IV size applicable for transformation. The consumer must provide an
+ *	    IV of exactly that size to perform the encrypt or decrypt operation.
+ * @chunksize: Equal to the block size except for stream ciphers such as
+ *	       CTR where it is set to the underlying block size.
  * @walksize: Equal to the chunk size except in cases where the algorithm is
  * 	      considerably more efficient if it can operate on multiple chunks
  * 	      in parallel. Should be a multiple of chunksize.
- * @co: see struct skcipher_alg_common
- * @SKCIPHER_ALG_COMMON: see struct skcipher_alg_common
+ * @statesize: Size of the internal state for the algorithm.
+ * @base: Definition of a generic crypto algorithm.
  *
  * All fields except @ivsize are mandatory and must be filled.
  */
@@ -149,12 +133,14 @@ struct skcipher_alg {
 	int (*init)(struct crypto_skcipher *tfm);
 	void (*exit)(struct crypto_skcipher *tfm);
 
+	unsigned int min_keysize;
+	unsigned int max_keysize;
+	unsigned int ivsize;
+	unsigned int chunksize;
 	unsigned int walksize;
+	unsigned int statesize;
 
-	union {
-		struct SKCIPHER_ALG_COMMON;
-		struct skcipher_alg_common co;
-	};
+	struct crypto_alg base;
 };
 
 #define MAX_SYNC_SKCIPHER_REQSIZE      384
@@ -273,13 +259,6 @@ static inline const char *crypto_skcipher_driver_name(
 	return crypto_tfm_alg_driver_name(crypto_skcipher_tfm(tfm));
 }
 
-static inline struct skcipher_alg_common *crypto_skcipher_alg_common(
-	struct crypto_skcipher *tfm)
-{
-	return container_of(crypto_skcipher_tfm(tfm)->__crt_alg,
-			    struct skcipher_alg_common, base);
-}
-
 static inline struct skcipher_alg *crypto_skcipher_alg(
 	struct crypto_skcipher *tfm)
 {
@@ -298,7 +277,7 @@ static inline struct skcipher_alg *crypto_skcipher_alg(
  */
 static inline unsigned int crypto_skcipher_ivsize(struct crypto_skcipher *tfm)
 {
-	return crypto_skcipher_alg_common(tfm)->ivsize;
+	return crypto_skcipher_alg(tfm)->ivsize;
 }
 
 static inline unsigned int crypto_sync_skcipher_ivsize(
@@ -337,7 +316,7 @@ static inline unsigned int crypto_skcipher_blocksize(
 static inline unsigned int crypto_skcipher_chunksize(
 	struct crypto_skcipher *tfm)
 {
-	return crypto_skcipher_alg_common(tfm)->chunksize;
+	return crypto_skcipher_alg(tfm)->chunksize;
 }
 
 /**
@@ -354,7 +333,7 @@ static inline unsigned int crypto_skcipher_chunksize(
 static inline unsigned int crypto_skcipher_statesize(
 	struct crypto_skcipher *tfm)
 {
-	return crypto_skcipher_alg_common(tfm)->statesize;
+	return crypto_skcipher_alg(tfm)->statesize;
 }
 
 static inline unsigned int crypto_sync_skcipher_blocksize(
@@ -432,13 +411,13 @@ static inline int crypto_sync_skcipher_setkey(struct crypto_sync_skcipher *tfm,
 static inline unsigned int crypto_skcipher_min_keysize(
 	struct crypto_skcipher *tfm)
 {
-	return crypto_skcipher_alg_common(tfm)->min_keysize;
+	return crypto_skcipher_alg(tfm)->min_keysize;
 }
 
 static inline unsigned int crypto_skcipher_max_keysize(
 	struct crypto_skcipher *tfm)
 {
-	return crypto_skcipher_alg_common(tfm)->max_keysize;
+	return crypto_skcipher_alg(tfm)->max_keysize;
 }
 
 /**

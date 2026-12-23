@@ -315,7 +315,7 @@ static int cryptd_create_skcipher(struct crypto_template *tmpl,
 {
 	struct crypto_skcipher_spawn *spawn;
 	struct skcipher_instance *inst;
-	struct skcipher_alg_common *alg;
+	struct skcipher_alg *alg;
 	u32 mask = cryptd_mask(algt);
 	int err;
 
@@ -330,7 +330,7 @@ static int cryptd_create_skcipher(struct crypto_template *tmpl,
 	if (err)
 		goto err_free_inst;
 
-	alg = crypto_spawn_skcipher_alg_common(spawn);
+	alg = crypto_spawn_skcipher_alg(spawn);
 	err = cryptd_init_instance(skcipher_crypto_instance(inst), &alg->base);
 	if (err)
 		goto err_free_inst;

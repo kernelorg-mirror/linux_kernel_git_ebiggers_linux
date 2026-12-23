@@ -410,7 +410,7 @@ static void krb5enc_free(struct aead_instance *inst)
 static int krb5enc_create(struct crypto_template *tmpl, struct rtattr **tb)
 {
 	struct krb5enc_instance_ctx *ictx;
-	struct skcipher_alg_common *enc;
+	struct skcipher_alg *enc;
 	struct hash_alg_common *auth;
 	struct aead_instance *inst;
 	struct crypto_alg *auth_base;
@@ -443,7 +443,7 @@ static int krb5enc_create(struct crypto_template *tmpl, struct rtattr **tb)
 		pr_err("grab skcipher failed\n");
 		goto err_free_inst;
 	}
-	enc = crypto_spawn_skcipher_alg_common(&ictx->enc);
+	enc = crypto_spawn_skcipher_alg(&ictx->enc);
 
 	ictx->reqoff = 2 * auth->digestsize;
 
