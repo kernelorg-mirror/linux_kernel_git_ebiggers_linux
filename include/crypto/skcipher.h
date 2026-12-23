@@ -15,11 +15,6 @@
 #include <linux/string.h>
 #include <linux/types.h>
 
-/* Set this bit if the skcipher operation is a continuation. */
-#define CRYPTO_SKCIPHER_REQ_CONT	0x00000001
-/* Set this bit if the skcipher operation is not final. */
-#define CRYPTO_SKCIPHER_REQ_NOTFINAL	0x00000002
-
 struct scatterlist;
 
 /**
@@ -89,17 +84,6 @@ struct crypto_sync_skcipher {
  *	     be called in parallel with the same transformation object.
  * @decrypt: Decrypt a single block. This is a reverse counterpart to @encrypt
  *	     and the conditions are exactly the same.
- * @export: Export partial state of the transformation. This function dumps the
- *	    entire state of the ongoing transformation into a provided block of
- *	    data so it can be @import 'ed back later on. This is useful in case
- *	    you want to save partial result of the transformation after
- *	    processing certain amount of data and reload this partial result
- *	    multiple times later on for multiple re-use. No data processing
- *	    happens at this point.
- * @import: Import partial state of the transformation. This function loads the
- *	    entire state of the ongoing transformation from a provided block of
- *	    data so the transformation can continue from this point onward. No
- *	    data processing happens at this point.
  * @init: Initialize the cryptographic transformation object. This function
  *	  is used to initialize the cryptographic transformation object.
  *	  This function is called only once at the instantiation time, right
@@ -118,7 +102,6 @@ struct crypto_sync_skcipher {
  * @walksize: Equal to the chunk size except in cases where the algorithm is
  * 	      considerably more efficient if it can operate on multiple chunks
  * 	      in parallel. Should be a multiple of chunksize.
- * @statesize: Size of the internal state for the algorithm.
  * @base: Definition of a generic crypto algorithm.
  *
  * All fields except @ivsize are mandatory and must be filled.
@@ -128,8 +111,6 @@ struct skcipher_alg {
 	              unsigned int keylen);
 	int (*encrypt)(struct skcipher_request *req);
 	int (*decrypt)(struct skcipher_request *req);
-	int (*export)(struct skcipher_request *req, void *out);
-	int (*import)(struct skcipher_request *req, const void *in);
 	int (*init)(struct crypto_skcipher *tfm);
 	void (*exit)(struct crypto_skcipher *tfm);
 
@@ -138,7 +119,6 @@ struct skcipher_alg {
 	unsigned int ivsize;
 	unsigned int chunksize;
 	unsigned int walksize;
-	unsigned int statesize;
 
 	struct crypto_alg base;
 };
@@ -319,23 +299,6 @@ static inline unsigned int crypto_skcipher_chunksize(
 	return crypto_skcipher_alg(tfm)->chunksize;
 }
 
-/**
- * crypto_skcipher_statesize() - obtain state size
- * @tfm: cipher handle
- *
- * Some algorithms cannot be chained with the IV alone.  They carry
- * internal state which must be replicated if data is to be processed
- * incrementally.  The size of that state can be obtained with this
- * function.
- *
- * Return: state size in bytes
- */
-static inline unsigned int crypto_skcipher_statesize(
-	struct crypto_skcipher *tfm)
-{
-	return crypto_skcipher_alg(tfm)->statesize;
-}
-
 static inline unsigned int crypto_sync_skcipher_blocksize(
 	struct crypto_sync_skcipher *tfm)
 {
@@ -468,39 +431,6 @@ int crypto_skcipher_encrypt(struct skcipher_request *req);
  * Return: 0 if the cipher operation was successful; < 0 if an error occurred
  */
 int crypto_skcipher_decrypt(struct skcipher_request *req);
-
-/**
- * crypto_skcipher_export() - export partial state
- * @req: reference to the skcipher_request handle that holds all information
- *	 needed to perform the operation
- * @out: output buffer of sufficient size that can hold the state
- *
- * Export partial state of the transformation. This function dumps the
- * entire state of the ongoing transformation into a provided block of
- * data so it can be @import 'ed back later on. This is useful in case
- * you want to save partial result of the transformation after
- * processing certain amount of data and reload this partial result
- * multiple times later on for multiple re-use. No data processing
- * happens at this point.
- *
- * Return: 0 if the cipher operation was successful; < 0 if an error occurred
- */
-int crypto_skcipher_export(struct skcipher_request *req, void *out);
-
-/**
- * crypto_skcipher_import() - import partial state
- * @req: reference to the skcipher_request handle that holds all information
- *	 needed to perform the operation
- * @in: buffer holding the state
- *
- * Import partial state of the transformation. This function loads the
- * entire state of the ongoing transformation from a provided block of
- * data so the transformation can continue from this point onward. No
- * data processing happens at this point.
- *
- * Return: 0 if the cipher operation was successful; < 0 if an error occurred
- */
-int crypto_skcipher_import(struct skcipher_request *req, const void *in);
 
 /**
  * DOC: Symmetric Key Cipher Request Handle

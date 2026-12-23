@@ -431,34 +431,6 @@ int crypto_skcipher_decrypt(struct skcipher_request *req)
 }
 EXPORT_SYMBOL_GPL(crypto_skcipher_decrypt);
 
-static int skcipher_noexport(struct skcipher_request *req, void *out)
-{
-	return 0;
-}
-
-static int skcipher_noimport(struct skcipher_request *req, const void *in)
-{
-	return 0;
-}
-
-int crypto_skcipher_export(struct skcipher_request *req, void *out)
-{
-	struct crypto_skcipher *tfm = crypto_skcipher_reqtfm(req);
-	struct skcipher_alg *alg = crypto_skcipher_alg(tfm);
-
-	return alg->export(req, out);
-}
-EXPORT_SYMBOL_GPL(crypto_skcipher_export);
-
-int crypto_skcipher_import(struct skcipher_request *req, const void *in)
-{
-	struct crypto_skcipher *tfm = crypto_skcipher_reqtfm(req);
-	struct skcipher_alg *alg = crypto_skcipher_alg(tfm);
-
-	return alg->import(req, in);
-}
-EXPORT_SYMBOL_GPL(crypto_skcipher_import);
-
 static void crypto_skcipher_exit_tfm(struct crypto_tfm *tfm)
 {
 	struct crypto_skcipher *skcipher = __crypto_skcipher_cast(tfm);
@@ -507,7 +479,6 @@ static void __maybe_unused crypto_skcipher_show(struct seq_file *m,
 	seq_printf(m, "ivsize       : %u\n", skcipher->ivsize);
 	seq_printf(m, "chunksize    : %u\n", skcipher->chunksize);
 	seq_printf(m, "walksize     : %u\n", skcipher->walksize);
-	seq_printf(m, "statesize    : %u\n", skcipher->statesize);
 }
 
 static int __maybe_unused crypto_skcipher_report(
@@ -597,20 +568,13 @@ static int skcipher_prepare_alg(struct skcipher_alg *alg)
 	struct crypto_alg *base = &alg->base;
 
 	if (alg->ivsize > PAGE_SIZE / 8 || alg->chunksize > PAGE_SIZE / 8 ||
-	    alg->walksize > PAGE_SIZE / 8 || alg->statesize > PAGE_SIZE / 2 ||
-	    (alg->ivsize + alg->statesize) > PAGE_SIZE / 2)
+	    alg->walksize > PAGE_SIZE / 8)
 		return -EINVAL;
 
 	if (!alg->chunksize)
 		alg->chunksize = base->cra_blocksize;
 	if (!alg->walksize)
 		alg->walksize = alg->chunksize;
-
-	if (!alg->statesize) {
-		alg->import = skcipher_noimport;
-		alg->export = skcipher_noexport;
-	} else if (!(alg->import && alg->export))
-		return -EINVAL;
 
 	base->cra_type = &crypto_skcipher_type;
 	base->cra_flags &= ~CRYPTO_ALG_TYPE_MASK;
