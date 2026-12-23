@@ -24,9 +24,7 @@
 #include <linux/string.h>
 #include <linux/string_choices.h>
 #include <net/netlink.h>
-#include "skcipher.h"
-
-#define CRYPTO_ALG_TYPE_SKCIPHER_MASK	0x0000000e
+#include "internal.h"
 
 enum {
 	SKCIPHER_WALK_SLOW = 1 << 0,
@@ -34,8 +32,6 @@ enum {
 	SKCIPHER_WALK_DIFF = 1 << 2,
 	SKCIPHER_WALK_SLEEP = 1 << 3,
 };
-
-static const struct crypto_type crypto_skcipher_type;
 
 static int skcipher_walk_next(struct skcipher_walk *walk);
 
@@ -284,11 +280,8 @@ int skcipher_walk_virt(struct skcipher_walk *__restrict walk,
 		       struct skcipher_request *__restrict req, bool atomic)
 {
 	struct crypto_skcipher *tfm = crypto_skcipher_reqtfm(req);
-	struct skcipher_alg *alg;
 
 	might_sleep_if(req->base.flags & CRYPTO_TFM_REQ_MAY_SLEEP);
-
-	alg = crypto_skcipher_alg(tfm);
 
 	walk->total = req->cryptlen;
 	walk->nbytes = 0;
@@ -308,11 +301,7 @@ int skcipher_walk_virt(struct skcipher_walk *__restrict walk,
 	walk->blocksize = crypto_skcipher_blocksize(tfm);
 	walk->ivsize = crypto_skcipher_ivsize(tfm);
 	walk->alignmask = crypto_skcipher_alignmask(tfm);
-
-	if (alg->co.base.cra_type != &crypto_skcipher_type)
-		walk->stride = alg->co.chunksize;
-	else
-		walk->stride = alg->walksize;
+	walk->stride = crypto_skcipher_alg(tfm)->walksize;
 
 	return skcipher_walk_first(walk);
 }
@@ -402,17 +391,6 @@ int crypto_skcipher_setkey(struct crypto_skcipher *tfm, const u8 *key,
 	unsigned long alignmask = crypto_skcipher_alignmask(tfm);
 	int err;
 
-	if (cipher->co.base.cra_type != &crypto_skcipher_type) {
-		struct crypto_lskcipher **ctx = crypto_skcipher_ctx(tfm);
-
-		crypto_lskcipher_clear_flags(*ctx, CRYPTO_TFM_REQ_MASK);
-		crypto_lskcipher_set_flags(*ctx,
-					   crypto_skcipher_get_flags(tfm) &
-					   CRYPTO_TFM_REQ_MASK);
-		err = crypto_lskcipher_setkey(*ctx, key, keylen);
-		goto out;
-	}
-
 	if (keylen < cipher->min_keysize || keylen > cipher->max_keysize)
 		return -EINVAL;
 
@@ -421,7 +399,6 @@ int crypto_skcipher_setkey(struct crypto_skcipher *tfm, const u8 *key,
 	else
 		err = cipher->setkey(tfm, key, keylen);
 
-out:
 	if (unlikely(err)) {
 		skcipher_set_needkey(tfm);
 		return err;
@@ -439,8 +416,6 @@ int crypto_skcipher_encrypt(struct skcipher_request *req)
 
 	if (crypto_skcipher_get_flags(tfm) & CRYPTO_TFM_NEED_KEY)
 		return -ENOKEY;
-	if (alg->co.base.cra_type != &crypto_skcipher_type)
-		return crypto_lskcipher_encrypt_sg(req);
 	return alg->encrypt(req);
 }
 EXPORT_SYMBOL_GPL(crypto_skcipher_encrypt);
@@ -452,37 +427,9 @@ int crypto_skcipher_decrypt(struct skcipher_request *req)
 
 	if (crypto_skcipher_get_flags(tfm) & CRYPTO_TFM_NEED_KEY)
 		return -ENOKEY;
-	if (alg->co.base.cra_type != &crypto_skcipher_type)
-		return crypto_lskcipher_decrypt_sg(req);
 	return alg->decrypt(req);
 }
 EXPORT_SYMBOL_GPL(crypto_skcipher_decrypt);
-
-static int crypto_lskcipher_export(struct skcipher_request *req, void *out)
-{
-	struct crypto_skcipher *tfm = crypto_skcipher_reqtfm(req);
-	u8 *ivs = skcipher_request_ctx(req);
-
-	ivs = PTR_ALIGN(ivs, crypto_skcipher_alignmask(tfm) + 1);
-
-	memcpy(out, ivs + crypto_skcipher_ivsize(tfm),
-	       crypto_skcipher_statesize(tfm));
-
-	return 0;
-}
-
-static int crypto_lskcipher_import(struct skcipher_request *req, const void *in)
-{
-	struct crypto_skcipher *tfm = crypto_skcipher_reqtfm(req);
-	u8 *ivs = skcipher_request_ctx(req);
-
-	ivs = PTR_ALIGN(ivs, crypto_skcipher_alignmask(tfm) + 1);
-
-	memcpy(ivs + crypto_skcipher_ivsize(tfm), in,
-	       crypto_skcipher_statesize(tfm));
-
-	return 0;
-}
 
 static int skcipher_noexport(struct skcipher_request *req, void *out)
 {
@@ -499,8 +446,6 @@ int crypto_skcipher_export(struct skcipher_request *req, void *out)
 	struct crypto_skcipher *tfm = crypto_skcipher_reqtfm(req);
 	struct skcipher_alg *alg = crypto_skcipher_alg(tfm);
 
-	if (alg->co.base.cra_type != &crypto_skcipher_type)
-		return crypto_lskcipher_export(req, out);
 	return alg->export(req, out);
 }
 EXPORT_SYMBOL_GPL(crypto_skcipher_export);
@@ -510,8 +455,6 @@ int crypto_skcipher_import(struct skcipher_request *req, const void *in)
 	struct crypto_skcipher *tfm = crypto_skcipher_reqtfm(req);
 	struct skcipher_alg *alg = crypto_skcipher_alg(tfm);
 
-	if (alg->co.base.cra_type != &crypto_skcipher_type)
-		return crypto_lskcipher_import(req, in);
 	return alg->import(req, in);
 }
 EXPORT_SYMBOL_GPL(crypto_skcipher_import);
@@ -531,18 +474,6 @@ static int crypto_skcipher_init_tfm(struct crypto_tfm *tfm)
 
 	skcipher_set_needkey(skcipher);
 
-	if (tfm->__crt_alg->cra_type != &crypto_skcipher_type) {
-		unsigned am = crypto_skcipher_alignmask(skcipher);
-		unsigned reqsize;
-
-		reqsize = am & ~(crypto_tfm_ctx_alignment() - 1);
-		reqsize += crypto_skcipher_ivsize(skcipher);
-		reqsize += crypto_skcipher_statesize(skcipher);
-		crypto_skcipher_set_reqsize(skcipher, reqsize);
-
-		return crypto_init_lskcipher_ops_sg(tfm);
-	}
-
 	crypto_skcipher_set_reqsize(skcipher, crypto_tfm_alg_reqsize(tfm));
 
 	if (alg->exit)
@@ -552,14 +483,6 @@ static int crypto_skcipher_init_tfm(struct crypto_tfm *tfm)
 		return alg->init(skcipher);
 
 	return 0;
-}
-
-static unsigned int crypto_skcipher_extsize(struct crypto_alg *alg)
-{
-	if (alg->cra_type != &crypto_skcipher_type)
-		return sizeof(struct crypto_lskcipher *);
-
-	return crypto_alg_extsize(alg);
 }
 
 static void crypto_skcipher_free_instance(struct crypto_instance *inst)
@@ -606,7 +529,7 @@ static int __maybe_unused crypto_skcipher_report(
 }
 
 static const struct crypto_type crypto_skcipher_type = {
-	.extsize = crypto_skcipher_extsize,
+	.extsize = crypto_alg_extsize,
 	.init_tfm = crypto_skcipher_init_tfm,
 	.free = crypto_skcipher_free_instance,
 #ifdef CONFIG_PROC_FS
@@ -616,7 +539,7 @@ static const struct crypto_type crypto_skcipher_type = {
 	.report = crypto_skcipher_report,
 #endif
 	.maskclear = ~CRYPTO_ALG_TYPE_MASK,
-	.maskset = CRYPTO_ALG_TYPE_SKCIPHER_MASK,
+	.maskset = CRYPTO_ALG_TYPE_MASK,
 	.type = CRYPTO_ALG_TYPE_SKCIPHER,
 	.tfmsize = offsetof(struct crypto_skcipher, base),
 	.algsize = offsetof(struct skcipher_alg, base),
@@ -669,35 +592,17 @@ int crypto_has_skcipher(const char *alg_name, u32 type, u32 mask)
 }
 EXPORT_SYMBOL_GPL(crypto_has_skcipher);
 
-int skcipher_prepare_alg_common(struct skcipher_alg_common *alg)
+static int skcipher_prepare_alg(struct skcipher_alg *alg)
 {
 	struct crypto_alg *base = &alg->base;
 
 	if (alg->ivsize > PAGE_SIZE / 8 || alg->chunksize > PAGE_SIZE / 8 ||
-	    alg->statesize > PAGE_SIZE / 2 ||
+	    alg->walksize > PAGE_SIZE / 8 || alg->statesize > PAGE_SIZE / 2 ||
 	    (alg->ivsize + alg->statesize) > PAGE_SIZE / 2)
 		return -EINVAL;
 
 	if (!alg->chunksize)
 		alg->chunksize = base->cra_blocksize;
-
-	base->cra_flags &= ~CRYPTO_ALG_TYPE_MASK;
-
-	return 0;
-}
-
-static int skcipher_prepare_alg(struct skcipher_alg *alg)
-{
-	struct crypto_alg *base = &alg->base;
-	int err;
-
-	err = skcipher_prepare_alg_common(&alg->co);
-	if (err)
-		return err;
-
-	if (alg->walksize > PAGE_SIZE / 8)
-		return -EINVAL;
-
 	if (!alg->walksize)
 		alg->walksize = alg->chunksize;
 
@@ -708,6 +613,7 @@ static int skcipher_prepare_alg(struct skcipher_alg *alg)
 		return -EINVAL;
 
 	base->cra_type = &crypto_skcipher_type;
+	base->cra_flags &= ~CRYPTO_ALG_TYPE_MASK;
 	base->cra_flags |= CRYPTO_ALG_TYPE_SKCIPHER;
 
 	return 0;

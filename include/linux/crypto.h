@@ -24,7 +24,6 @@
 #define CRYPTO_ALG_TYPE_MASK		0x0000000f
 #define CRYPTO_ALG_TYPE_CIPHER		0x00000001
 #define CRYPTO_ALG_TYPE_AEAD		0x00000003
-#define CRYPTO_ALG_TYPE_LSKCIPHER	0x00000004
 #define CRYPTO_ALG_TYPE_SKCIPHER	0x00000005
 #define CRYPTO_ALG_TYPE_AKCIPHER	0x00000006
 #define CRYPTO_ALG_TYPE_SIG		0x00000007
@@ -275,7 +274,7 @@ struct cipher_alg {
  * @cra_ctxsize: Size of the operational context of the transformation. This
  *		 value informs the kernel crypto API about the memory size
  *		 needed to be allocated for the transformation context.
- * @cra_alignmask: For cipher, skcipher, lskcipher, and aead algorithms this is
+ * @cra_alignmask: For cipher, skcipher, and aead algorithms this is
  *		   1 less than the alignment, in bytes, that the algorithm
  *		   implementation requires for input and output buffers.  When
  *		   the crypto API is invoked with buffers that are not aligned
